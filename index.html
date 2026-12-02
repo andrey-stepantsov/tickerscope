@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TickerScope — seven stocks vs the S&amp;P 500</title>
-<meta name="description" content="Seven stocks versus the S&amp;P 500 and the Dow. Lines, candlesticks, and an equal-weight index." />
+<meta name="description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Hide any stock; the equal-weight index follows the ones you leave on." />
 <link rel="canonical" href="https://andrey-stepantsov.github.io/tickerscope/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="TickerScope" />
 <meta property="og:url" content="https://andrey-stepantsov.github.io/tickerscope/" />
 <meta property="og:title" content="TickerScope — seven stocks vs the S&amp;P 500" />
-<meta property="og:description" content="Seven stocks versus the S&amp;P 500 and the Dow. Lines, candlesticks, and an equal-weight index." />
+<meta property="og:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Hide any stock; the equal-weight index follows the ones you leave on." />
 <!-- render_card.py rewrites the title, description, alt, and image on the published copy.
      The image is one daily card for every view: Pages cannot draw a per-link PNG.
      The filename is og-<hash>.png so a new chart is a new URL. -->
@@ -22,7 +22,7 @@
 <meta property="og:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500 over the past year." />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="TickerScope — seven stocks vs the S&amp;P 500" />
-<meta name="twitter:description" content="Seven stocks versus the S&amp;P 500 and the Dow. Lines, candlesticks, and an equal-weight index." />
+<meta name="twitter:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Hide any stock; the equal-weight index follows the ones you leave on." />
 <meta name="twitter:image" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
 <meta name="twitter:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500 over the past year." />
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -65,6 +65,21 @@
     box-shadow:0 24px 60px -30px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.02);}
   .chart-card{padding:18px 18px 8px}
   .chart-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .universe-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px}
+  .tick-row{display:flex;flex-wrap:wrap;gap:6px}
+  .tick{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:12px;font-weight:600;letter-spacing:.04em;
+    color:var(--ink);background:#10141c;border:1px solid var(--line);border-radius:999px;padding:6px 11px;cursor:pointer;min-height:36px;
+    -webkit-user-select:none;user-select:none}
+  .tick .sw{width:9px;height:9px;border-radius:2px;flex:0 0 auto}
+  .tick[aria-pressed="true"]{border-color:var(--c);background:#171c27}
+  .tick[aria-pressed="false"]{opacity:.4}
+  .tick:hover{filter:brightness(1.08)}
+  .tick:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .tick-actions{display:flex;gap:6px}
+  .tick-actions .btn{min-height:36px;padding:0 12px}
+  .tick-hint{font-family:var(--mono);font-size:11px;color:var(--ink-faint);margin:0 0 10px;line-height:1.45}
+  .empty-state{margin:0 0 8px;padding:10px 12px;border:1px dashed var(--gold-dim);border-radius:10px;
+    color:var(--ink);font-family:var(--mono);font-size:12.5px;line-height:1.45;background:rgba(232,184,75,.06)}
   .chart-title{font-family:var(--mono);font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-dim)}
   .seg-group{display:flex;gap:8px;flex-wrap:wrap}
   .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#0f1219}
@@ -150,7 +165,7 @@
     <div class="brand">
       <div class="eyebrow">Markets Lab · Browser-side</div>
       <h1>The Index <em>Lab</em></h1>
-      <p>Seven equities versus the S&amp;P 500 and the Dow. Overlay lines or view a single instrument as candlesticks; combine the basket into one equal-weight index; scrub horizons from 1M to 10Y.</p>
+      <p>Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Show or hide any stock. The equal-weight index uses only the ones you leave on. Horizons run from 1M to 10Y.</p>
     </div>
     <div class="ticker-clock">
       <div><b id="clock">—</b></div>
@@ -187,7 +202,16 @@
           </div>
         </div>
       </div>
+      <div class="universe-bar">
+        <div class="tick-row" id="tickToggles" role="group" aria-label="Stocks" aria-describedby="tickHint"></div>
+        <div class="tick-actions">
+          <button type="button" class="btn ghost" id="stocksAll">All</button>
+          <button type="button" class="btn ghost" id="stocksNone">None</button>
+        </div>
+      </div>
+      <p class="tick-hint" id="tickHint">Click a ticker to show or hide it. Alt-click or hold to show only that stock.</p>
       <div class="chartbox" id="chartbox">
+        <div class="empty-state" id="emptyState" hidden role="status"></div>
         <svg id="chart" viewBox="0 0 1000 540" preserveAspectRatio="none" aria-label="Index chart"></svg>
         <div class="tip" id="tip"></div>
       </div>
@@ -218,10 +242,10 @@
   </div>
 
   <footer>
-    <div class="disclaim">Real equity/index data via Yahoo Finance (baked into data.json, incl. OHLC); daily bars for 1M–6M views, weekly bars for 1Y–10Y. Combined lines are equal-weight, indexed to 100; each series re-bases at its first close inside the horizon, so a later listing starts where its data begins. Educational only — not investment advice.</div>
+    <div class="disclaim">Real equity/index data via Yahoo Finance (baked into data.json, incl. OHLC); daily bars for 1M–6M views, weekly bars for 1Y–10Y. The combined line is an equal-weight of the stocks left on. Each stock is re-based at its first close in the window, then the line starts at 100. Anthropic (ANT) starts 19 Nov 2026. Educational only — not investment advice.</div>
     <div style="text-align:right">
       <div id="dataStamp" class="asof">—</div>
-      <div style="color:var(--ink-faint);opacity:.7">v1.7 · shareable views · GitHub Pages</div>
+      <div style="color:var(--ink-faint);opacity:.7">v1.8 · choose the stocks · GitHub Pages</div>
     </div>
   </footer>
 </div>
@@ -231,13 +255,13 @@
 const GREEN="#5fd0a0", RED="#e4685f";
 
 const UNIVERSE=[
-  {tk:"INTC",  nm:"Intel",     px:32,  mu:0.02, sig:0.34, color:"#6aa6f0"},
-  {tk:"NVDA",  nm:"Nvidia",    px:165, mu:0.45, sig:0.48, color:"#8fd14f"},
-  {tk:"NOK",   nm:"Nokia",     px:4.5, mu:0.03, sig:0.30, color:"#7fd8d0"},
-  {tk:"MSFT",  nm:"Microsoft", px:420, mu:0.20, sig:0.24, color:"#e8b84b"},
-  {tk:"TSLA",  nm:"Tesla",     px:340, mu:0.25, sig:0.55, color:"#e89a5f"},
-  {tk:"GOOGL", nm:"Google",    px:175, mu:0.18, sig:0.26, color:"#c98ce0"},
-  {tk:"AMD",   nm:"AMD",       px:145, mu:0.30, sig:0.46, color:"#e4685f"},
+  {tk:"NVDA",  nm:"Nvidia",     color:"#8fd14f"},
+  {tk:"AMD",   nm:"AMD",        color:"#e4685f"},
+  {tk:"MU",    nm:"Micron",     color:"#6aa6f0"},
+  {tk:"TSM",   nm:"TSMC",       color:"#3dcfc4"},
+  {tk:"AVGO",  nm:"Broadcom",   color:"#c98ce0"},
+  {tk:"GOOGL", nm:"Google",     color:"#f0a05a"},
+  {tk:"ANT",   nm:"Anthropic",  color:"#f472b6"},
 ];
 const BENCHES=[
   {tk:"SPX",  nm:"S&P 500",   px:5000,  mu:0.08, sig:0.15, color:"#f4eee0", dash:"8 6"},
@@ -257,6 +281,89 @@ const state={
   aggVisible:{CMP:true,BMK:true},
 };
 let current=null;
+
+function selectedTickers(){
+  return UNIVERSE.filter(c=>state.visible[c.tk]).map(c=>c.tk);
+}
+function cmpSub(){
+  const n=selectedTickers().length;
+  if(!n)return "no stocks selected";
+  return "equal-weight · "+n+(n===1?" name":" names");
+}
+let stockHold=null, swallowStockClick=false;
+function setStocks(on){
+  UNIVERSE.forEach(c=>{state.visible[c.tk]=on;});
+  buildLegend();
+  render();
+}
+function selectOnly(tk){
+  UNIVERSE.forEach(c=>{state.visible[c.tk]=c.tk===tk;});
+  buildLegend();
+  render();
+}
+function toggleStock(tk){
+  state.visible[tk]=!state.visible[tk];
+  buildLegend();
+  render();
+}
+function bindStockControl(el, tk){
+  el.addEventListener("pointerdown",(e)=>{
+    if(e.pointerType==="mouse"&&e.button!==0)return;
+    clearTimeout(stockHold);
+    stockHold=setTimeout(()=>{
+      stockHold=null;
+      swallowStockClick=true;
+      selectOnly(tk);
+      setTimeout(()=>{swallowStockClick=false;},700);
+    },500);
+  });
+  const cancelHold=()=>{clearTimeout(stockHold);stockHold=null;};
+  el.addEventListener("pointerup",cancelHold);
+  el.addEventListener("pointercancel",cancelHold);
+  el.addEventListener("pointerleave",(e)=>{
+    if(e.pointerType==="touch")return;
+    cancelHold();
+  });
+  el.addEventListener("click",(e)=>{
+    if(swallowStockClick){e.preventDefault();return;}
+    if(e.altKey){selectOnly(tk);return;}
+    toggleStock(tk);
+  });
+  el.addEventListener("contextmenu",(e)=>e.preventDefault());
+}
+function paintTickToggles(){
+  const row=document.getElementById("tickToggles");
+  if(!row)return;
+  row.replaceChildren();
+  UNIVERSE.forEach(c=>{
+    const b=document.createElement("button");
+    b.type="button";
+    b.className="tick";
+    b.dataset.tk=c.tk;
+    b.style.setProperty("--c",c.color);
+    b.setAttribute("aria-pressed",state.visible[c.tk]?"true":"false");
+    b.setAttribute("aria-label",c.nm+" ("+c.tk+")");
+    b.title=c.nm+". Click to show or hide. Alt-click or hold to show only this stock.";
+    b.innerHTML='<span class="sw" style="background:'+c.color+'"></span>'+c.tk;
+    bindStockControl(b,c.tk);
+    row.appendChild(b);
+  });
+}
+function emptyMessage(){
+  if(selectedTickers().length)return "";
+  if(state.chart==="candles"&&!state.agg)return "";
+  if(state.agg)return "No stocks selected. The combined index stays empty until at least one is on.";
+  const benchesOn=BENCHES.some(c=>state.benchVisible[c.tk]);
+  if(benchesOn)return "No stocks selected. The S&P 500 and the Dow stay on the chart until you hide them.";
+  return "No stocks selected. Choose a ticker, or All.";
+}
+function syncEmpty(){
+  const el=document.getElementById("emptyState");
+  if(!el)return;
+  const msg=emptyMessage();
+  el.hidden=!msg;
+  el.textContent=msg;
+}
 
 // ---- OHLC utilities ----
 function barsFromArrays(a){const L=a.c.length,b=new Array(L);
@@ -324,7 +431,7 @@ function windowedCurrent(){
   for(const k in current.companies)companies[k]=sl(current.companies[k]);
   for(const k in current.benches)benches[k]=sl(current.benches[k]);
   for(const k in current.ohlc)ohlc[k]=current.ohlc[k].slice(i0);
-  ohlc.CMP=compositeOhlc(ohlc,UNIVERSE.map(c=>c.tk));
+  ohlc.CMP=compositeOhlc(ohlc,selectedTickers());
   return {n:(L-i0)-1, dates:current.dates?current.dates.slice(i0):null,
           companies, benches, ohlc, dayOffset:i0};
 }
@@ -366,7 +473,7 @@ function indexedLevel(arr,i){
 function activeLines(ds){
   const lines=[];
   if(state.agg){
-    if(state.aggVisible.CMP){const r=compositeIndex(UNIVERSE.map(c=>ds.companies[c.tk]));if(r.length)lines.push({key:"CMP",...COMPOSITE.CMP,raw:r,preIndexed:true,isBench:false});}
+    if(state.aggVisible.CMP){const r=compositeIndex(selectedTickers().map(tk=>ds.companies[tk]));if(r.length)lines.push({key:"CMP",...COMPOSITE.CMP,sub:cmpSub(),raw:r,preIndexed:true,isBench:false});}
     if(state.aggVisible.BMK){const r=compositeIndex(BENCHES.map(c=>ds.benches[c.tk]));if(r.length)lines.push({key:"BMK",...COMPOSITE.BMK,raw:r,preIndexed:true,isBench:true});}
   }else{
     UNIVERSE.forEach(c=>{const a=ds.companies[c.tk];if(state.visible[c.tk]&&a)lines.push({key:c.tk,label:c.tk,sub:c.nm,color:c.color,dash:null,width:1.8,raw:a,preIndexed:false,isBench:false});});
@@ -472,6 +579,7 @@ function render(){
   if(!current)return;
   const W=windowedCurrent();
   state.chart==="candles"?renderCandles(W):renderLines(W);
+  syncEmpty();
   syncChrome();
   setChartTitle();
   syncShare(W);
@@ -487,7 +595,7 @@ function renderLines(W){
   const {xOf,yOf}=drawFrame(yMin,yMax,n,W,view);
   const build=arr=>{let d="",pen=false;for(let i=0;i<arr.length;i++){const v=arr[i];if(v==null||!isFinite(v)){pen=false;continue;}d+=(pen?"L":"M")+xOf(i).toFixed(2)+" "+yOf(v).toFixed(2);pen=true;}return d;};
   lines.forEach(l=>{
-    const attrs={class:"ln",d:build(l.vals),stroke:l.color,"stroke-width":l.width};
+    const attrs={class:"ln",d:build(l.vals),stroke:l.color,"stroke-width":l.width,"data-key":l.key};
     if(l.dash)attrs["stroke-dasharray"]=l.dash; else attrs.opacity="1";
     const p=el("path",attrs);svg.appendChild(p);
     if(!l.dash)animateDraw(p);
@@ -499,6 +607,12 @@ function renderLines(W){
 
 function renderCandles(W){
   const view=state.view;
+  if(state.agg && !selectedTickers().length){
+    drawFrame(90,110,Math.max(W.n,1),W,view);
+    plotCache=null;
+    updateLegendNumbers(W);
+    return;
+  }
   let key=state.agg?"CMP":state.candleKey;
   if(!W.ohlc[key]||!W.ohlc[key].length){const av=Object.keys(W.ohlc).filter(k=>W.ohlc[k]&&W.ohlc[k].length);key=av[0]||"CMP";}
   if(!state.agg)state.candleKey=key;
@@ -593,9 +707,24 @@ function chipEl(opts){
   chip.innerHTML=`<span class="dot" style="${dot}"></span>
     <div class="meta"><div class="tk">${opts.tk}</div><div class="nm">${opts.nm}</div></div>
     <div class="chg" id="chg-${opts.id}">—</div>`;
-  chip.onclick=opts.onclick;return chip;
+  if(opts.stock){
+    chip.setAttribute("role","button");
+    chip.tabIndex=0;
+    chip.title="Click to show or hide. Alt-click or hold to show only this stock.";
+    bindStockControl(chip, opts.stock);
+    chip.addEventListener("keydown",(e)=>{
+      if(e.key!=="Enter"&&e.key!==" ")return;
+      e.preventDefault();
+      if(e.altKey)selectOnly(opts.stock);
+      else toggleStock(opts.stock);
+    });
+  }else{
+    chip.onclick=opts.onclick;
+  }
+  return chip;
 }
 function buildLegend(){
+  paintTickToggles();
   legend.innerHTML="";
   if(state.chart==="candles"){
     const h=document.createElement("h3");h.textContent="Candlestick · pick one";legend.appendChild(h);
@@ -608,16 +737,18 @@ function buildLegend(){
   }
   if(state.agg){
     const h=document.createElement("h3");h.textContent="Combined indices";legend.appendChild(h);
-    legend.appendChild(chipEl({cls:(state.aggVisible.CMP?"":" off"),color:COMPOSITE.CMP.color,dash:null,tk:COMPOSITE.CMP.label,nm:COMPOSITE.CMP.sub,id:"CMP",
+    legend.appendChild(chipEl({cls:(state.aggVisible.CMP?"":" off"),color:COMPOSITE.CMP.color,dash:null,tk:COMPOSITE.CMP.label,nm:cmpSub(),id:"CMP",
       onclick:()=>{state.aggVisible.CMP=!state.aggVisible.CMP;buildLegend();render();}}));
     legend.appendChild(chipEl({cls:" bench"+(state.aggVisible.BMK?"":" off"),color:COMPOSITE.BMK.color,dash:COMPOSITE.BMK.dash,tk:COMPOSITE.BMK.label,nm:COMPOSITE.BMK.sub,id:"BMK",
       onclick:()=>{state.aggVisible.BMK=!state.aggVisible.BMK;buildLegend();render();}}));
-    const note=document.createElement("div");note.className="constit";note.innerHTML="Basket: "+UNIVERSE.map(c=>c.tk).join(" · ");legend.appendChild(note);
+    const names=selectedTickers();
+    const note=document.createElement("div");note.className="constit";
+    note.textContent=names.length?("Basket: "+names.join(" · ")):"Basket: no stocks selected";
+    legend.appendChild(note);
     return;
   }
   const h=document.createElement("h3");h.textContent="Companies";legend.appendChild(h);
-  UNIVERSE.forEach(c=>legend.appendChild(chipEl({cls:(state.visible[c.tk]?"":" off"),color:c.color,dash:null,tk:c.tk,nm:c.nm,id:c.tk,
-    onclick:()=>{state.visible[c.tk]=!state.visible[c.tk];buildLegend();render();}})));
+  UNIVERSE.forEach(c=>legend.appendChild(chipEl({cls:(state.visible[c.tk]?"":" off"),color:c.color,dash:null,tk:c.tk,nm:c.nm,id:c.tk,stock:c.tk})));
   const h2=document.createElement("h3");h2.className="sub";h2.textContent="Benchmarks";legend.appendChild(h2);
   BENCHES.forEach(c=>legend.appendChild(chipEl({cls:" bench"+(state.benchVisible[c.tk]?"":" off"),color:c.color,dash:c.dash,tk:c.tk,nm:c.nm,id:c.tk,
     onclick:()=>{state.benchVisible[c.tk]=!state.benchVisible[c.tk];buildLegend();render();}})));
@@ -637,7 +768,7 @@ function updateLegendNumbers(W){
     return;
   }
   if(state.agg){
-    setChg("CMP",compositeIndex(UNIVERSE.map(c=>W.companies[c.tk])));
+    setChg("CMP",compositeIndex(selectedTickers().map(tk=>W.companies[tk])));
     setChg("BMK",compositeIndex(BENCHES.map(c=>W.benches[c.tk])));
   }else{
     UNIVERSE.forEach(c=>setChg(c.tk,W.companies[c.tk]));
@@ -647,6 +778,8 @@ function updateLegendNumbers(W){
 
 // ---- controls ----
 document.getElementById("showAll").onclick=()=>{UNIVERSE.forEach(c=>state.visible[c.tk]=true);BENCHES.forEach(c=>state.benchVisible[c.tk]=true);state.aggVisible={CMP:true,BMK:true};buildLegend();render();};
+document.getElementById("stocksAll").onclick=()=>setStocks(true);
+document.getElementById("stocksNone").onclick=()=>setStocks(false);
 document.getElementById("benchOnly").onclick=()=>{
   if(state.agg){state.aggVisible={CMP:false,BMK:true};}
   else{UNIVERSE.forEach(c=>state.visible[c.tk]=false);BENCHES.forEach(c=>state.benchVisible[c.tk]=true);}
@@ -658,7 +791,7 @@ function setView(v){state.view=v;document.querySelectorAll("#viewSeg button").fo
 function setChartTitle(){
   document.getElementById("chartTitle").textContent =
     state.chart==="candles" ? (state.agg ? "Companies composite · candlesticks" : (state.candleKey+" · candlesticks"))
-    : state.agg ? "Basket vs market · combined" : "Cumulative performance";
+    : state.agg ? ("Basket vs market · "+selectedTickers().length+" stock"+(selectedTickers().length===1?"":"s")) : "Cumulative performance";
 }
 function syncSegs(){
   document.querySelectorAll("#chartSeg button").forEach(x=>x.classList.toggle("on",x.dataset.chart===state.chart));
@@ -838,9 +971,15 @@ function shareSummary(W){
     name=displayName(key);
     isSpx=key==="SPX";
   }else if(state.agg){
-    if(state.aggVisible.CMP){
-      name="Basket";
-      chg=seriesChange(compositeIndex(UNIVERSE.map(c=>W.companies[c.tk])));
+    const tickers=selectedTickers();
+    if(tickers.length && state.aggVisible.CMP){
+      name=tickers.length===UNIVERSE.length?"Basket":tickers.join("+");
+      if(state.chart==="candles"){
+        const bars=(W.ohlc&&W.ohlc.CMP)||[];
+        chg=seriesChange(bars.map(b=>b&&b.c!=null&&isFinite(b.c)?b.c:null));
+      }else{
+        chg=seriesChange(compositeIndex(tickers.map(tk=>W.companies[tk])));
+      }
     }else if(state.aggVisible.BMK){
       name="S&P + Dow";
       chg=seriesChange(compositeIndex(BENCHES.map(c=>W.benches[c.tk])));

@@ -21,9 +21,17 @@ import urllib.request, urllib.parse, urllib.error
 from collections import Counter
 from zoneinfo import ZoneInfo
 
+# Equities only. S&P 500 and the Dow stay in BENCHES.
+# ANT (Anthropic, PBC) first traded on Nasdaq on 2026-11-19, so its
+# printed history is a couple of weeks. Leading empty closes are expected.
 COMPANIES = {
-    "INTC": "INTC", "NVDA": "NVDA", "NOK":  "NOK",
-    "MSFT": "MSFT", "TSLA": "TSLA", "GOOGL": "GOOGL", "AMD": "AMD",
+    "NVDA": "NVDA",
+    "AMD": "AMD",
+    "MU": "MU",
+    "TSM": "TSM",
+    "AVGO": "AVGO",
+    "GOOGL": "GOOGL",
+    "ANT": "ANT",
 }
 BENCHES = {"SPX": "^GSPC", "DJIA": "^DJI"}
 LABELS = {**COMPANIES, **BENCHES}
@@ -195,6 +203,8 @@ def build_dataset(interval, start_date, label):
                 s = fetch(sym, interval, start_date)
                 if interval == "1wk":
                     s = to_weekly_calendar(s)
+                # Two bars is the floor. A new listing (~2 weeks) is much
+                # shorter than a year and must still be published.
                 if len(s) < 2:
                     print(f"  ! {lbl} ({sym}): too few rows ({len(s)})")
                     break
@@ -240,6 +250,9 @@ def sanity_check(ds, interval, now=None):
             errors.append(f"{lbl} length {len(closes)} != {len(dates)} dates")
             continue
         valid = [v for v in closes if v is not None]
+        # A name may list mid-history (ANT, first trade 2026-11-19).
+        # Closes before that print stay empty. Two real closes are enough;
+        # the span checks below are on the shared calendar, not each symbol.
         if len(valid) < 2:
             errors.append(f"{lbl} has {len(valid)} closes")
         if any(v is not None and (not isinstance(v, (int, float)) or v <= 0) for v in closes):
@@ -313,6 +326,16 @@ def _mondays(start, weeks, px0):
     }
 
 
+def _weekdays(start, n, px0):
+    day = datetime.date.fromisoformat(start)
+    out = {}
+    while len(out) < n:
+        if day.weekday() < 5:
+            out[day.isoformat()] = _fixture_bar(px0 + len(out))
+        day += datetime.timedelta(days=1)
+    return out
+
+
 def self_test():
     """Offline checks for the week calendar and the sanity gate. No network."""
     # Wednesday index bars + Monday equity bars + a live "now" quote in the last week.
@@ -326,51 +349,48 @@ def self_test():
     now = (datetime.date.fromisoformat(last_monday) + datetime.timedelta(days=2)).isoformat()
     monday[now] = {"o": 50, "h": 400, "l": 40, "c": 180}  # must not replace the week's open
 
-    raw = {
-        "INTC": to_weekly_calendar(dict(monday)),
-        "NVDA": to_weekly_calendar(dict(monday)),
-        "NOK": to_weekly_calendar(dict(monday)),
-        "MSFT": to_weekly_calendar(dict(monday)),
-        "AMD": to_weekly_calendar(dict(monday)),
-        "SPX": to_weekly_calendar(dict(monday)),
-        "DJIA": to_weekly_calendar(wednesday),
-    }
-    # TSLA lists halfway through, on the shared Monday calendar.
-    listed = {d: bar for d, bar in raw["INTC"].items() if d >= "2024-07-01"}
-    raw["TSLA"] = listed
-    raw["GOOGL"] = dict(raw["INTC"])
+    folded = to_weekly_calendar(dict(monday))
+    raw = {lbl: dict(folded) for lbl in COMPANIES}
+    raw["SPX"] = dict(folded)
+    raw["DJIA"] = to_weekly_calendar(wednesday)
+    # ANT lists ~2 weeks before the end of the sample: two Monday bars.
+    # That must align with leading empty closes and still pass the gate.
+    last_two = sorted(folded)[-2:]
+    raw["ANT"] = {d: folded[d] for d in last_two}
     ds = align_series(raw)
     assert ds, "fixture did not align"
     assert all(datetime.date.fromisoformat(d).weekday() == 0 for d in ds["dates"])
     assert len(ds["dates"]) == weeks, len(ds["dates"])
     # Same-week quote kept the Monday open and took the later close / wider range.
-    assert ds["ohlc"]["INTC"]["o"][-1] == 100 + weeks - 1
-    assert ds["ohlc"]["INTC"]["c"][-1] == 180
-    assert ds["ohlc"]["INTC"]["h"][-1] == 400
-    assert ds["ohlc"]["INTC"]["l"][-1] == 40
+    assert ds["ohlc"]["NVDA"]["o"][-1] == 100 + weeks - 1
+    assert ds["ohlc"]["NVDA"]["c"][-1] == 180
+    assert ds["ohlc"]["NVDA"]["h"][-1] == 400
+    assert ds["ohlc"]["NVDA"]["l"][-1] == 40
     # DJIA Wednesday landed on the equity Monday, with a real candle (not a null).
     assert ds["benchOhlc"]["DJIA"]["o"][0] is not None
     assert ds["benches"]["DJIA"][0] is not None
-    null_ohlc = sum(1 for v in ds["ohlc"]["INTC"]["o"] if v is None)
+    null_ohlc = sum(1 for v in ds["ohlc"]["NVDA"]["o"] if v is None)
     assert null_ohlc == 0
-    # Late listing: leading null close, then values. No forward-fill before the first print.
-    tsla = ds["series"]["TSLA"]
-    first = next(i for i, v in enumerate(tsla) if v is not None)
-    assert first > 0 and all(v is None for v in tsla[:first])
-    assert all(v is not None for v in tsla[first:])
-    assert ds["ohlc"]["TSLA"]["o"][first - 1] is None
-    assert ds["ohlc"]["TSLA"]["o"][first] is not None
+    # Short listing: empty closes until the first print, then values. No fill before that.
+    ant = ds["series"]["ANT"]
+    first = next(i for i, v in enumerate(ant) if v is not None)
+    assert first == weeks - 2, first
+    assert all(v is None for v in ant[:first])
+    assert all(v is not None for v in ant[first:])
+    assert ds["ohlc"]["ANT"]["o"][first - 1] is None
+    assert ds["ohlc"]["ANT"]["o"][first] is not None
+    assert sum(v is not None for v in ant) == 2
 
     # Doubled Mon/Wed calendar must be rejected. This is the old union, before week folding.
     monday_only = {d: b for d, b in monday.items() if datetime.date.fromisoformat(d).weekday() == 0}
-    names = ("INTC", "NVDA", "NOK", "MSFT", "AMD", "GOOGL", "TSLA", "SPX", "DJIA")
-    doubled_raw = {k: (wednesday if k == "DJIA" else monday_only) for k in names}
+    doubled_raw = {k: (wednesday if k == "DJIA" else dict(monday_only)) for k in list(COMPANIES) + list(BENCHES)}
     bad = align_series(doubled_raw)
     bad_errors = sanity_check(bad, "1wk")
     assert any("weekly" in e or "Monday" in e or "bars" in e for e in bad_errors), bad_errors
 
     good_errors = sanity_check(ds, "1wk")
     # Fixture is only 60 weeks, so the 3Y span check does not apply; 1Y span should pass.
+    # ANT's two closes are part of this fixture, so a complaint about them fails the test.
     assert good_errors == [], good_errors
 
     # Absurd hole.
@@ -383,6 +403,29 @@ def self_test():
     dropped = align_series({k: v for k, v in raw.items() if k != "NVDA"})
     miss = sanity_check(dropped, "1wk")
     assert any("missing symbol NVDA" in e for e in miss), miss
+
+    # Daily calendar of ~2 years of weekdays, with ANT present for only the
+    # last 10 sessions (~2 weeks). The shared calendar still has to look like
+    # a full daily history; the short name must not fail the gate.
+    sessions = _weekdays("2024-01-02", 230, 50)
+    daily_raw = {lbl: dict(sessions) for lbl in list(COMPANIES) + list(BENCHES)}
+    tail = sorted(sessions)[-10:]
+    daily_raw["ANT"] = {d: sessions[d] for d in tail}
+    daily = align_series(daily_raw)
+    assert daily, "daily fixture did not align"
+    ant_d = daily["series"]["ANT"]
+    d_first = next(i for i, v in enumerate(ant_d) if v is not None)
+    assert d_first > 0 and all(v is None for v in ant_d[:d_first])
+    assert sum(v is not None for v in ant_d) == 10
+    daily_errors = sanity_check(daily, "1d")
+    assert daily_errors == [], daily_errors
+
+    # A single close is still too thin to publish.
+    one = dict(daily_raw)
+    last = max(sessions)
+    one["ANT"] = {last: sessions[last]}
+    one_errors = sanity_check(align_series(one), "1d")
+    assert any("ANT" in e and "close" in e for e in one_errors), one_errors
 
     print("self-test ok")
 
