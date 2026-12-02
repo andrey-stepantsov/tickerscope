@@ -3,7 +3,28 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>TickerScope — Yahoo Finance daily and weekly</title>
+<title>TickerScope — seven stocks vs the S&amp;P 500</title>
+<meta name="description" content="Seven stocks versus the S&amp;P 500 and the Dow. Lines, candlesticks, and an equal-weight index." />
+<link rel="canonical" href="https://andrey-stepantsov.github.io/tickerscope/" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="TickerScope" />
+<meta property="og:url" content="https://andrey-stepantsov.github.io/tickerscope/" />
+<meta property="og:title" content="TickerScope — seven stocks vs the S&amp;P 500" />
+<meta property="og:description" content="Seven stocks versus the S&amp;P 500 and the Dow. Lines, candlesticks, and an equal-weight index." />
+<!-- render_card.py rewrites the title, description, alt, and image on the published copy.
+     The image is one daily card for every view: Pages cannot draw a per-link PNG.
+     The filename is og-<hash>.png so a new chart is a new URL. -->
+<meta property="og:image" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
+<meta property="og:image:secure_url" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="628" />
+<meta property="og:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500 over the past year." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="TickerScope — seven stocks vs the S&amp;P 500" />
+<meta name="twitter:description" content="Seven stocks versus the S&amp;P 500 and the Dow. Lines, candlesticks, and an equal-weight index." />
+<meta name="twitter:image" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
+<meta name="twitter:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500 over the past year." />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,900&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -107,8 +128,17 @@
   .btn:active{transform:translateY(1px)}
   .btn.ghost{background:transparent;color:var(--ink-dim);border-color:var(--line)}
   .btn.ghost:hover{color:var(--ink);border-color:var(--gold-dim)}
+  .btn:focus-visible,.seg button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .btn:disabled,.btn:disabled:hover{opacity:.45;cursor:not-allowed;filter:none}
   .btn-row{display:flex;gap:8px;margin-top:4px}
   .btn-row .btn{flex:1;padding:10px 0;text-align:center}
+  .share-block{margin-top:4px;padding-top:16px;border-top:1px solid var(--line)}
+  .share-label{font-family:var(--mono);font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:10px}
+  .share-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .share-row .btn{min-height:44px;padding:0 16px}
+  .share-status{font-family:var(--mono);font-size:12px;color:var(--gold);min-height:1.2em}
+  .share-preview{margin-top:10px;font-family:var(--mono);font-size:12.5px;color:var(--ink-dim);line-height:1.5;overflow-wrap:anywhere}
+  @media(max-width:640px){.share-row .btn{flex:1 1 140px}}
   footer{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11px;
     color:var(--ink-faint);line-height:1.7;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
   .disclaim{max-width:66ch}
@@ -172,9 +202,18 @@
         <div class="note" id="modeNote"></div>
       </div>
       <div class="btn-row">
-        <button class="btn ghost" id="showAll">Show all</button>
-        <button class="btn ghost" id="benchOnly">Solo indices</button>
+        <button type="button" class="btn ghost" id="showAll">Show all</button>
+        <button type="button" class="btn ghost" id="benchOnly">Solo indices</button>
       </div>
+    </div>
+    <div class="share-block">
+      <h3 class="share-label">Share this view</h3>
+      <div class="share-row">
+        <button type="button" class="btn" id="shareX" disabled aria-describedby="sharePreview">Share on X</button>
+        <button type="button" class="btn ghost" id="copyLink" disabled>Copy link</button>
+        <span class="share-status" id="shareStatus" role="status" aria-live="polite"></span>
+      </div>
+      <p class="share-preview" id="sharePreview">Loading the latest view…</p>
     </div>
   </div>
 
@@ -182,7 +221,7 @@
     <div class="disclaim">Real equity/index data via Yahoo Finance (baked into data.json, incl. OHLC); daily bars for 1M–6M views, weekly bars for 1Y–Max. Combined lines are equal-weight, indexed to 100; horizon views re-base to the window start. Educational only — not investment advice.</div>
     <div style="text-align:right">
       <div id="dataStamp" class="asof">—</div>
-      <div style="color:var(--ink-faint);opacity:.7">v1.6 · zero runtime deps · GitHub Pages-ready</div>
+      <div style="color:var(--ink-faint);opacity:.7">v1.7 · shareable views · GitHub Pages</div>
     </div>
   </footer>
 </div>
@@ -429,9 +468,12 @@ function syncChrome(){
   renderAsOf(m.generated, resLabel);
 }
 function render(){
+  if(!current)return;
   const W=windowedCurrent();
   state.chart==="candles"?renderCandles(W):renderLines(W);
   syncChrome();
+  setChartTitle();
+  syncShare(W);
 }
 
 function renderLines(W){
@@ -617,11 +659,18 @@ function setChartTitle(){
     state.chart==="candles" ? (state.agg ? "Companies composite · candlesticks" : (state.candleKey+" · candlesticks"))
     : state.agg ? "Basket vs market · combined" : "Cumulative performance";
 }
+function syncSegs(){
+  document.querySelectorAll("#chartSeg button").forEach(x=>x.classList.toggle("on",x.dataset.chart===state.chart));
+  document.querySelectorAll("#aggSeg button").forEach(x=>x.classList.toggle("on",(x.dataset.agg==="combined")===state.agg));
+  document.querySelectorAll("#rangeSeg button").forEach(x=>x.classList.toggle("on",x.dataset.range===state.range));
+  document.querySelectorAll("#viewSeg button").forEach(x=>x.classList.toggle("on",x.dataset.view===state.view));
+}
 function syncControls(){
   const candle=state.chart==="candles";
   // aggSeg intentionally enabled in candle mode — CMP composite candle is supported
   rawBtn.disabled=(!candle&&state.agg);
   if(rawBtn.disabled&&state.view==="raw")setView("norm");
+  syncSegs();
   setChartTitle();
 }
 document.getElementById("viewSeg").addEventListener("click",e=>{const b=e.target.closest("button");if(!b||b.disabled)return;setView(b.dataset.view);render();});
@@ -666,9 +715,197 @@ function loadData(attempt){
     .catch(err=>{
       if(attempt<2){setTimeout(()=>loadData(attempt+1),3000);return;}
       statusEl.textContent="ERROR · data.json not found ("+err.message+")";
+      const preview=document.getElementById("sharePreview");
+      if(preview)preview.textContent="Sharing needs data.json.";
       console.error("data.json load failed:",err);
     });
 }
+// ---- shareable URL + X ----
+const RANGES=["1M","3M","6M","1Y","3Y","Max"];
+const SCALE_FROM={indexed:"norm",norm:"norm",raw:"raw",log:"log"};
+function parseTickers(value, allowed){
+  if(value==null)return null;
+  const raw=String(value).trim();
+  if(!raw||raw.toLowerCase()==="none")return [];
+  const ok=new Set(allowed);
+  const out=[];
+  raw.split(",").forEach(part=>{
+    const tk=part.trim().toUpperCase();
+    if(ok.has(tk)&&out.indexOf(tk)<0)out.push(tk);
+  });
+  return out;
+}
+function listParam(flags, order){
+  const on=order.filter(k=>flags[k]);
+  if(on.length===order.length)return null;
+  if(!on.length)return "none";
+  return on.join(",");
+}
+function applyUrlState(){
+  const q=new URLSearchParams(location.search);
+  const range=q.get("range");
+  if(range){
+    const hit=RANGES.find(r=>r.toLowerCase()===range.toLowerCase());
+    if(hit)state.range=hit;
+  }
+  const chart=(q.get("chart")||"").toLowerCase();
+  if(chart==="candles"||chart==="lines")state.chart=chart;
+  const agg=(q.get("agg")||"").toLowerCase();
+  if(agg==="combined")state.agg=true;
+  else if(agg==="individual")state.agg=false;
+  const scale=SCALE_FROM[(q.get("scale")||"").toLowerCase()];
+  if(scale)state.view=scale;
+  if(q.has("t")){
+    const on=parseTickers(q.get("t"), UNIVERSE.map(c=>c.tk));
+    UNIVERSE.forEach(c=>{state.visible[c.tk]=on.indexOf(c.tk)>=0;});
+  }
+  if(q.has("b")){
+    const on=parseTickers(q.get("b"), BENCHES.map(c=>c.tk));
+    BENCHES.forEach(c=>{state.benchVisible[c.tk]=on.indexOf(c.tk)>=0;});
+  }
+  if(q.has("idx")){
+    const on=parseTickers(q.get("idx"), ["CMP","BMK"]);
+    state.aggVisible={CMP:on.indexOf("CMP")>=0, BMK:on.indexOf("BMK")>=0};
+  }
+  const candle=(q.get("candle")||"").toUpperCase();
+  if(INSTR[candle])state.candleKey=candle;
+}
+function canonicalQuery(){
+  const parts=[];
+  const add=(k,v)=>{if(v!=null)parts.push(k+"="+v);};
+  add("t", listParam(state.visible, UNIVERSE.map(c=>c.tk)));
+  add("b", listParam(state.benchVisible, BENCHES.map(c=>c.tk)));
+  if(state.range!=="Max")add("range", state.range);
+  if(state.chart!=="lines")add("chart", state.chart);
+  if(state.agg)add("agg", "combined");
+  if(state.view==="raw")add("scale", "raw");
+  else if(state.view==="log")add("scale", "log");
+  // Only the candlestick view is showing this name. Lines keep the last pick in
+  // memory, but a shared lines link should not carry a hidden candle.
+  if(state.chart==="candles"&&!state.agg&&state.candleKey&&state.candleKey!=="NVDA")add("candle", state.candleKey);
+  add("idx", listParam(state.aggVisible, ["CMP","BMK"]));
+  return parts.join("&");
+}
+function writeUrl(){
+  try{
+    const next=canonicalQuery();
+    const cur=location.search.replace(/^\?/,"");
+    if(next===cur)return;
+    history.replaceState(null, "", location.pathname+(next?"?"+next:"")+location.hash);
+  }catch(err){/* a locked history stack still leaves the chart usable */}
+}
+function seriesChange(arr){
+  if(!arr||!arr.length)return null;
+  let first=null,last=null;
+  for(let i=0;i<arr.length;i++){
+    const v=arr[i];
+    if(v!=null&&isFinite(v)&&v!==0){first=v;break;}
+  }
+  for(let i=arr.length-1;i>=0;i--){
+    const v=arr[i];
+    if(v!=null&&isFinite(v)){last=v;break;}
+  }
+  if(first==null||last==null)return null;
+  return (last/first-1)*100;
+}
+function fmtPct(chg){
+  if(chg==null||!isFinite(chg))return null;
+  return (chg>=0?"+":"")+chg.toFixed(1)+"%";
+}
+function displayName(key){
+  if(key==="SPX")return "S&P 500";
+  if(key==="DJIA")return "Dow";
+  if(key==="CMP")return "Basket";
+  if(key==="BMK")return "S&P + Dow";
+  return key;
+}
+function horizonPhrase(){return state.range==="Max"?"the full history":state.range;}
+function shareSummary(W){
+  const horizon=horizonPhrase();
+  let name=null, chg=null, isSpx=false;
+  if(state.chart==="candles" && !state.agg){
+    const key=state.candleKey;
+    const bars=(W.ohlc&&W.ohlc[key])||[];
+    chg=seriesChange(bars.map(b=>b&&b.c!=null&&isFinite(b.c)?b.c:null));
+    name=displayName(key);
+    isSpx=key==="SPX";
+  }else if(state.agg){
+    if(state.aggVisible.CMP){
+      name="Basket";
+      chg=seriesChange(compositeIndex(UNIVERSE.map(c=>W.companies[c.tk])));
+    }else if(state.aggVisible.BMK){
+      name="S&P + Dow";
+      chg=seriesChange(compositeIndex(BENCHES.map(c=>W.benches[c.tk])));
+    }
+  }else{
+    let best=null;
+    const consider=(label, series, spxFlag)=>{
+      const ch=seriesChange(series);
+      if(ch==null)return;
+      if(!best||ch>best.ch)best={label:label, ch:ch, spx:spxFlag};
+    };
+    UNIVERSE.forEach(c=>{if(state.visible[c.tk])consider(c.tk, W.companies[c.tk], false);});
+    if(!best)BENCHES.forEach(c=>{if(state.benchVisible[c.tk])consider(displayName(c.tk), W.benches[c.tk], c.tk==="SPX");});
+    if(best){name=best.label; chg=best.ch; isSpx=best.spx;}
+  }
+  const spx=fmtPct(seriesChange(W.benches&&W.benches.SPX));
+  const pct=fmtPct(chg);
+  if(name&&pct&&!isSpx&&spx)return name+" "+pct+" vs the S&P 500 "+spx+" over "+horizon+" · TickerScope";
+  if(name&&pct)return name+" "+pct+" over "+horizon+" · TickerScope";
+  return "TickerScope · "+horizon;
+}
+function currentShareText(){
+  if(!current)return "TickerScope";
+  return shareSummary(windowedCurrent());
+}
+function intentForCurrent(){
+  return "https://x.com/intent/post?text="+encodeURIComponent(currentShareText())+"&url="+encodeURIComponent(location.href);
+}
+function syncShare(W){
+  writeUrl();
+  const text=shareSummary(W);
+  const preview=document.getElementById("sharePreview");
+  if(preview)preview.textContent=text;
+  document.title=text;
+  const shareBtn=document.getElementById("shareX");
+  const copyBtn=document.getElementById("copyLink");
+  if(shareBtn)shareBtn.disabled=false;
+  if(copyBtn)copyBtn.disabled=false;
+}
+function setShareStatus(msg){
+  const el=document.getElementById("shareStatus");
+  if(el)el.textContent=msg;
+}
+document.getElementById("shareX").addEventListener("click",()=>{
+  if(!current)return;
+  window.open(intentForCurrent(), "_blank", "noopener,noreferrer");
+});
+document.getElementById("copyLink").addEventListener("click", async ()=>{
+  const url=location.href;
+  const btn=document.getElementById("copyLink");
+  let ok=false;
+  try{
+    await navigator.clipboard.writeText(url);
+    ok=true;
+  }catch(err){
+    const ta=document.createElement("textarea");
+    ta.value=url;
+    ta.setAttribute("readonly","");
+    ta.style.position="fixed";
+    ta.style.left="-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try{ok=document.execCommand("copy");}catch(e){ok=false;}
+    ta.remove();
+  }
+  if(!ok){setShareStatus("Could not copy");return;}
+  setShareStatus("Link copied");
+  btn.textContent="Copied";
+  setTimeout(()=>{if(btn.textContent==="Copied")btn.textContent="Copy link";},1600);
+});
+
+applyUrlState();
+syncControls();
 loadData(1);
 
 window.addEventListener("resize",()=>{if(tip)tip.style.opacity=0;});

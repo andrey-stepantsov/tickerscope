@@ -40,8 +40,14 @@ jobs:
         run: |
           python3 fetch_data.py --self-test
           python3 fetch_data.py          # writes data.json; a bad weekly pull exits non-zero
+          # Pillow draws the X/Open Graph card. The fetcher stays stdlib-only:
+          # a PNG needs a rasterizer, and Pillow is one wheel (libpng + FreeType)
+          # with no apt packages. Fonts are the OFL files under assets/fonts.
+          python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          python3 render_card.py --self-test
           mkdir -p _site
-          cp index.html data.json _site/  # only ship what the app needs
+          cp index.html data.json _site/
+          python3 render_card.py --data data.json --html _site/index.html --out _site/og.png
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
