@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Synthetic Index Lab</title>
+<title>TickerScope — Yahoo Finance daily and weekly</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,900&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -36,6 +36,8 @@
   .ticker-clock{font-family:var(--mono);font-size:12px;color:var(--ink-faint);text-align:right;line-height:1.7}
   .ticker-clock b{color:var(--ink-dim);font-weight:500}
   #status{color:var(--gold)}
+  .asof{font-family:var(--mono);font-size:12px;color:var(--ink-dim);margin-top:4px}
+  .asof.stale{color:#1a1407;background:var(--red);display:inline-block;margin-top:6px;padding:3px 8px;border-radius:6px;font-weight:600}
   .grid{display:grid;grid-template-columns:1fr 280px;gap:20px;align-items:start}
   @media(max-width:880px){.grid{grid-template-columns:1fr}}
   .card{background:linear-gradient(180deg,var(--panel),var(--panel-2));border:1px solid var(--line);border-radius:14px;
@@ -123,6 +125,7 @@
     <div class="ticker-clock">
       <div><b id="clock">—</b></div>
       <div id="status">loading…</div>
+      <div id="asof" class="asof">data as of —</div>
     </div>
   </header>
 
@@ -178,7 +181,7 @@
   <footer>
     <div class="disclaim">Real equity/index data via Yahoo Finance (baked into data.json, incl. OHLC); daily bars for 1M–6M views, weekly bars for 1Y–Max. Combined lines are equal-weight, indexed to 100; horizon views re-base to the window start. Educational only — not investment advice.</div>
     <div style="text-align:right">
-      <div id="dataStamp">—</div>
+      <div id="dataStamp" class="asof">—</div>
       <div style="color:var(--ink-faint);opacity:.7">v1.6 · zero runtime deps · GitHub Pages-ready</div>
     </div>
   </footer>
@@ -271,7 +274,7 @@ function windowPointCount(){
   let perMonth;
   if(state.realRes==="daily"){perMonth=21;}  // ~21 trading days/month
   else{perMonth=4.33;}                       // ~4.33 weeks/month
-  return Math.max(2,RANGE_MONTHS[state.range]*perMonth);
+  return Math.max(2,Math.round(RANGE_MONTHS[state.range]*perMonth));
 }
 function windowedCurrent(){
   const L=current.n+1, win=windowPointCount();
@@ -288,12 +291,37 @@ function windowedCurrent(){
 }
 
 // ---- composites & line model ----
+function firstFinite(a){
+  if(!Array.isArray(a))return null;
+  for(let i=0;i<a.length;i++){
+    const v=a[i];
+    if(v!=null&&isFinite(v)&&v!==0)return v;
+  }
+  return null;
+}
 function compositeIndex(arrays){
+  // Equal-weight of each series indexed to its own first valid close.
+  // a[0] is null for names that list after the window starts (Max: TSLA, GOOGL, NVDA, NOK, DJIA).
   arrays=arrays.filter(a=>Array.isArray(a)&&a.length>1);
   if(!arrays.length)return [];
-  const L=arrays[0].length,out=new Array(L);
-  for(let i=0;i<L;i++){let s=0,c=0;for(const a of arrays){if(a.length===L){s+=a[i]/a[0]*100;c++;}}out[i]=c?s/c:100;}
+  const L=arrays[0].length, bases=arrays.map(firstFinite), out=new Array(L);
+  for(let i=0;i<L;i++){
+    let s=0,c=0;
+    for(let t=0;t<arrays.length;t++){
+      const a=arrays[t], base=bases[t];
+      if(!base||a.length!==L)continue;
+      const v=a[i];
+      if(v==null||!isFinite(v))continue;
+      s+=v/base*100; c++;
+    }
+    out[i]=c?s/c:null;
+  }
   return out;
+}
+function indexedLevel(arr,i){
+  const base=firstFinite(arr), v=arr&&arr[i];
+  if(base==null||v==null||!isFinite(v))return null;
+  return v/base*100;
 }
 function activeLines(ds){
   const lines=[];
@@ -313,10 +341,43 @@ function transformLine(line,view){
   else{const ix=idx100(line.raw);vals=view==="log"?ix.map(v=>v==null?null:Math.log10(v)):ix;}
   return vals;
 }
-function fmtDate(s){const d=new Date(s);if(isNaN(d))return s;
+// Date-only strings are calendar dates. `new Date('YYYY-MM-DD')` is UTC midnight,
+// which is the previous evening in the US and labels 2024-01-01 as Dec '23.
+function parseWhen(s){
+  if(typeof s!=="string")return new Date(NaN);
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if(m)return new Date(+m[1], +m[2]-1, +m[3]);
+  return new Date(s);
+}
+function fmtDate(s){const d=parseWhen(s);if(isNaN(d))return String(s);
   return d.toLocaleDateString('en-US',{month:'short'})+" '"+String(d.getFullYear()).slice(-2);}
-function fmtStamp(iso){const d=new Date(iso);if(isNaN(d))return iso;
+function fmtStamp(iso){const d=parseWhen(iso);if(isNaN(d))return String(iso);
   return d.toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'});}
+function weekdaysSince(iso){
+  const gen=parseWhen(iso);
+  if(isNaN(gen))return null;
+  const start=new Date(gen.getFullYear(),gen.getMonth(),gen.getDate());
+  const end=new Date(); end.setHours(0,0,0,0);
+  if(end<=start)return 0;
+  let n=0;
+  const d=new Date(start); d.setDate(d.getDate()+1);
+  while(d<=end){
+    const wd=d.getDay();
+    if(wd!==0&&wd!==6)n++;
+    d.setDate(d.getDate()+1);
+  }
+  return n;
+}
+function renderAsOf(generated, resLabel){
+  const when=generated?fmtStamp(generated):"unknown";
+  const age=generated?weekdaysSince(generated):null;
+  const stale=age==null||age>3;
+  const warn=stale?(age==null?" · date missing":" · "+age+" weekday"+(age===1?"":"s")+" old"):"";
+  const base="data as of "+when;
+  const head=document.getElementById("asof"), foot=document.getElementById("dataStamp");
+  if(head){head.textContent=base+warn; head.classList.toggle("stale", stale);}
+  if(foot){foot.textContent=base+warn+(resLabel?" · "+resLabel:""); foot.classList.toggle("stale", stale);}
+}
 
 // ---- chart frame ----
 const VW=1000,VH=540,M={t:18,r:16,b:30,l:54};
@@ -343,7 +404,7 @@ function drawFrame(yMin,yMax,n,W,view){
     const i=Math.round(n*k/xticks),x=xOf(i);
     const t=el("text",{class:"axis-text",x:x,y:VH-10,"text-anchor":"middle"});
     if(W.dates){
-      const d=new Date(W.dates[i]);
+      const d=parseWhen(W.dates[i]);
       const mo=d.toLocaleDateString("en-US",{month:"short"}),yr=d.getFullYear();
       const label=mo+(lastLabel&&lastLabel.yr===yr?"":(" '"+String(yr).slice(-2)));
       if(label!==lastLabel?.full){t.textContent=label;svg.appendChild(t);}
@@ -355,7 +416,23 @@ function drawFrame(yMin,yMax,n,W,view){
   }
   return {xOf,yOf};
 }
-function render(){ const W=windowedCurrent(); state.chart==="candles"?renderCandles(W):renderLines(W); }
+function activePack(){
+  if(!state.real)return null;
+  if(state.realRes==="daily"&&state.real.daily)return state.real.daily;
+  return state.real.weekly||state.real;
+}
+function syncChrome(){
+  if(!state.real||!state.real.meta)return;
+  const m=state.real.meta, pack=activePack();
+  const resLabel=state.realRes||m.interval;
+  modeNote.textContent=resLabel+" OHLC · "+pack.dates[0]+" → "+pack.dates[pack.dates.length-1];
+  renderAsOf(m.generated, resLabel);
+}
+function render(){
+  const W=windowedCurrent();
+  state.chart==="candles"?renderCandles(W):renderLines(W);
+  syncChrome();
+}
 
 function renderLines(W){
   const view=state.view,n=W.n;
@@ -422,21 +499,36 @@ function onMove(evt){
   cross.setAttribute("x1",cx);cross.setAttribute("x2",cx);cross.style.opacity=1;
 
   let rows="",dayLabel;
+  const row=(color,label,val,cls)=>`<div class="tip-row${cls?" "+cls:""}"><span class="nm"><span class="sw" style="background:${color}"></span>${label}</span><span class="vl">${val}</span></div>`;
+  const tipValue=(l)=>{
+    if(state.view==="raw"&&!l.preIndexed){
+      const v=l.raw&&l.raw[i];
+      return (v==null||!isFinite(v))?"—":"$"+v.toFixed(2);
+    }
+    const iv=indexedLevel(l.raw,i);
+    return iv==null?"—":iv.toFixed(1);
+  };
   if(state.chart==="candles"){
-    const bars=W.ohlc[plotCache.candleKey],b=bars[i];
-    const chg=(b.c/b.o-1)*100,f=v=>v.toFixed(2);
+    const bars=(W.ohlc&&W.ohlc[plotCache.candleKey])||[];
+    const b=bars[i];
     const r2=(lbl,val,cls)=>`<div class="tip-row"><span class="nm">${lbl}</span><span class="vl ${cls||""}">${val}</span></div>`;
-    rows=r2("Open",f(b.o))+r2("High",f(b.h))+r2("Low",f(b.l))+r2("Close",f(b.c),chg>=0?"pos":"neg")
-        +`<div class="tip-row b-row"><span class="nm">Change</span><span class="vl ${chg>=0?"pos":"neg"}">${(chg>=0?"+":"")+chg.toFixed(2)}%</span></div>`;
+    const missing=!b||[b.o,b.h,b.l,b.c].some(v=>v==null||!isFinite(v))||!b.o;
+    if(missing){
+      rows=r2("Bar","—");
+    }else{
+      const chg=(b.c/b.o-1)*100,f=v=>v.toFixed(2);
+      rows=r2("Open",f(b.o))+r2("High",f(b.h))+r2("Low",f(b.l))+r2("Close",f(b.c),chg>=0?"pos":"neg")
+          +`<div class="tip-row b-row"><span class="nm">Change</span><span class="vl ${chg>=0?"pos":"neg"}">${(chg>=0?"+":"")+chg.toFixed(2)}%</span></div>`;
+    }
   }else{
     const lines=activeLines(W);
-    const row=(color,label,val,cls)=>`<div class="tip-row${cls?" "+cls:""}"><span class="nm"><span class="sw" style="background:${color}"></span>${label}</span><span class="vl">${val}</span></div>`;
     if(state.agg){
-      lines.forEach(l=>{rows+=row(l.color,l.label,(l.raw[i]/l.raw[0]*100).toFixed(1),l.isRef?"b-row":"");});
+      lines.forEach(l=>{rows+=row(l.color,l.label,tipValue(l),l.isRef?"b-row":"");});
     }else{
-      const comp=lines.filter(l=>!l.isBench&&!l.isRef).map(l=>({...l,iv:l.raw[i]/l.raw[0]*100})).sort((a,b)=>b.iv-a.iv);
-      comp.forEach(l=>{rows+=row(l.color,l.label,state.view==="raw"?"$"+l.raw[i].toFixed(2):l.iv.toFixed(1));});
-      lines.filter(l=>l.isBench||l.isRef).forEach(l=>{rows+=row(l.color,l.label,(l.raw[i]/l.raw[0]*100).toFixed(1),"b-row");});
+      const comp=lines.filter(l=>!l.isBench&&!l.isRef).map(l=>({...l,iv:indexedLevel(l.raw,i)}));
+      comp.sort((a,b)=>(b.iv==null?-Infinity:b.iv)-(a.iv==null?-Infinity:a.iv));
+      comp.forEach(l=>{rows+=row(l.color,l.label,tipValue(l));});
+      lines.filter(l=>l.isBench||l.isRef).forEach(l=>{rows+=row(l.color,l.label,tipValue(l),"b-row");});
     }
   }
   dayLabel=W.dates?fmtDate(W.dates[i]):("Day "+(W.dayOffset+i)+" · ~"+((W.dayOffset+i)/21).toFixed(1)+" mo");
@@ -498,7 +590,7 @@ function setChg(id,arr){
 }
 function updateLegendNumbers(W){
   if(state.chart==="candles"){
-    [...UNIVERSE.map(c=>c.tk),...BENCHES.map(c=>c.tk)].forEach(id=>{const b=W.ohlc[id];setChg(id,b?b.map(x=>x.c):null);});
+    [...UNIVERSE.map(c=>c.tk),...BENCHES.map(c=>c.tk)].forEach(id=>{const b=W.ohlc[id];setChg(id,b?b.map(x=>x&&x.c!=null&&isFinite(x.c)?x.c:null):null);});
     return;
   }
   if(state.agg){
@@ -554,9 +646,7 @@ function applyMode(){
   if(state.real){
     const m=state.real.meta;
     statusEl.textContent="REAL · "+m.source;
-    const resLabel=state.realRes||m.interval;
-    modeNote.textContent=resLabel+" OHLC · "+m.start+" → "+m.end;
-    document.getElementById("dataStamp").textContent="Data as of "+fmtStamp(m.generated)+" · "+resLabel;
+    syncChrome();
   }
 }
 
