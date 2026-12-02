@@ -1,9 +1,9 @@
 # TickerScope
 
-A zero-dependency static web app comparing seven equities (Intel, Nvidia, Nokia,
-Microsoft, Tesla, Google, AMD) against the S&P 500 and the Dow Jones. Line and
-candlestick views, an equal-weight combined index, horizon windows (1M–3Y and
-Max), and indexed / raw / log scales.
+A static web app with no runtime dependencies, comparing seven equities (Intel,
+Nvidia, Nokia, Microsoft, Tesla, Google, AMD) against the S&P 500 and the Dow
+Jones. Line and candlestick views, an equal-weight combined index, horizon
+windows (1M–3Y and Max), and indexed / raw / log scales.
 
 - **Live:** https://andrey-stepantsov.github.io/tickerscope/
 - **Data** comes from the Yahoo Finance v8 chart API. CI runs `fetch_data.py`
@@ -22,10 +22,27 @@ python3 -m http.server              # then open http://localhost:8000
 Opening `index.html` via `file://` cannot load `data.json`; browsers block
 that fetch. Use a local server.
 
+The address bar keeps the current view (tickers, horizon, lines or candles,
+individual or combined, indexed / raw / log). Copy link and Share on X use
+that URL. The post is one line: the move on screen versus the S&P 500, over
+the horizon you picked.
+
+```
+python3 render_card.py --self-test
+python3 render_card.py --data data.json --out og.png --html index.html
+```
+
+`render_card.py` needs Pillow. `fetch_data.py` does not. The card is a
+1200×628 PNG of the past year, indexed to 100, in the same colors as the
+page. GitHub Pages cannot draw a different image for each shared view, so
+every link unfurls this one card. The published file is `og-<hash>.png`;
+the hash is of the pixels, so a new chart is a new URL.
+
 ## Deploy
 
-`.github/workflows/deploy.yml` fetches data and deploys to GitHub Pages on
-pushes to `main`, on weekday cron (21:17 UTC), and from the Actions tab.
+`.github/workflows/deploy.yml` fetches data, renders the share card, and
+deploys to GitHub Pages on pushes to `main`, on weekday cron (21:17 UTC), and
+from the Actions tab.
 
 GitHub turns scheduled workflows off in a public repo after 60 days without a
 commit. The cron running does not count, and a workflow that is already
