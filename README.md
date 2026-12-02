@@ -3,13 +3,15 @@
 A static web app with no runtime dependencies, comparing seven equities (Intel,
 Nvidia, Nokia, Microsoft, Tesla, Google, AMD) against the S&P 500 and the Dow
 Jones. Line and candlestick views, an equal-weight combined index, horizon
-windows (1M–3Y and Max), and indexed / raw / log scales.
+windows (1M, 3M, 6M, 1Y, 3Y, and 10Y), and indexed / raw / log scales.
 
 - **Live:** https://andrey-stepantsov.github.io/tickerscope/
 - **Data** comes from the Yahoo Finance v8 chart API. CI runs `fetch_data.py`
   and bakes `data.json` into the GitHub Pages deploy. Daily bars feed the
   1M–6M horizons. Weekly bars, folded onto one Monday calendar and starting in
-  1990, feed 1Y, 3Y, and Max. `data.json` is not committed.
+  1990, feed 1Y, 3Y, and 10Y. The fetch still starts in 1990 so the file
+  keeps history older than the chart window; 10Y is the last ten years of
+  that weekly series, ending at the latest bar. `data.json` is not committed.
 
 ## Local development
 
@@ -24,8 +26,9 @@ that fetch. Use a local server.
 
 The address bar keeps the current view (tickers, horizon, lines or candles,
 individual or combined, indexed / raw / log). Copy link and Share on X use
-that URL. The post is one line: the move on screen versus the S&P 500, over
-the horizon you picked.
+that URL. The long horizon is `range=10Y`. Older links with `range=Max` open
+as 10Y, and the address bar is rewritten to `range=10Y`. The post is one
+line: the move on screen versus the S&P 500, over the horizon you picked.
 
 ```
 python3 render_card.py --self-test

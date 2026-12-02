@@ -150,7 +150,7 @@
     <div class="brand">
       <div class="eyebrow">Markets Lab · Browser-side</div>
       <h1>The Index <em>Lab</em></h1>
-      <p>Seven equities versus the S&amp;P 500 and the Dow. Overlay lines or view a single instrument as candlesticks; combine the basket into one equal-weight index; scrub horizons from 1M to 3Y.</p>
+      <p>Seven equities versus the S&amp;P 500 and the Dow. Overlay lines or view a single instrument as candlesticks; combine the basket into one equal-weight index; scrub horizons from 1M to 10Y.</p>
     </div>
     <div class="ticker-clock">
       <div><b id="clock">—</b></div>
@@ -178,7 +178,7 @@
             <button data-range="6M">6M</button>
             <button data-range="1Y">1Y</button>
             <button data-range="3Y">3Y</button>
-            <button data-range="Max" class="on">Max</button>
+            <button data-range="10Y" class="on">10Y</button>
           </div>
           <div class="seg" id="viewSeg">
             <button data-view="norm" class="on">Indexed = 100</button>
@@ -218,7 +218,7 @@
   </div>
 
   <footer>
-    <div class="disclaim">Real equity/index data via Yahoo Finance (baked into data.json, incl. OHLC); daily bars for 1M–6M views, weekly bars for 1Y–Max. Combined lines are equal-weight, indexed to 100; horizon views re-base to the window start. Educational only — not investment advice.</div>
+    <div class="disclaim">Real equity/index data via Yahoo Finance (baked into data.json, incl. OHLC); daily bars for 1M–6M views, weekly bars for 1Y–10Y. Combined lines are equal-weight, indexed to 100; each series re-bases at its first close inside the horizon, so a later listing starts where its data begins. Educational only — not investment advice.</div>
     <div style="text-align:right">
       <div id="dataStamp" class="asof">—</div>
       <div style="color:var(--ink-faint);opacity:.7">v1.7 · shareable views · GitHub Pages</div>
@@ -247,10 +247,10 @@ const COMPOSITE={
   CMP:{label:"Companies", sub:"equal-weight · "+UNIVERSE.length+" names", color:"#e8b84b", dash:null, width:2.9},
   BMK:{label:"S&P + Dow",  sub:"equal-weight benchmark",                   color:"#aeb6c6", dash:"8 6", width:2.6},
 };
-const INSTR={};UNIVERSE.forEach(c=>INSTR[c.tk]=c);BENCHES.forEach(c=>INSTR[c.tk]=c);const RANGE_MONTHS={"1M":1,"3M":3,"6M":6,"1Y":12,"3Y":36};
+const INSTR={};UNIVERSE.forEach(c=>INSTR[c.tk]=c);BENCHES.forEach(c=>INSTR[c.tk]=c);const RANGE_MONTHS={"1M":1,"3M":3,"6M":6,"1Y":12,"3Y":36,"10Y":120};
 
 const state={
-  mode:"real", real:null, view:"norm", agg:false, range:"Max",
+  mode:"real", real:null, view:"norm", agg:false, range:"10Y",
   chart:"lines", candleKey:"NVDA",
   visible:Object.fromEntries(UNIVERSE.map(c=>[c.tk,true])),
   benchVisible:Object.fromEntries(BENCHES.map(c=>[c.tk,true])),
@@ -292,7 +292,7 @@ function compositeOhlc(ohlcMap,tickers){
   return out;
 }
 function buildReal(){
-  // For short horizons (1M, 3M) use daily bars if available; weekly otherwise.
+  // Short horizons use daily bars. 1Y, 3Y, and 10Y stay on the weekly series.
   const useDailyRanges={"1M":true,"3M":true,"6M":true};
   const wantDaily=useDailyRanges[state.range]&&isDual(state.real)&&state.real.daily;
   const R=wantDaily?state.real.daily:(isDual(state.real)?state.real.weekly:state.real);
@@ -309,15 +309,15 @@ function rebuild(){ if(state.real)current=buildReal(); render(); }
 
 // ---- horizon window ----
 function windowPointCount(){
-  if(state.range==="Max")return Infinity;
-  let perMonth;
-  if(state.realRes==="daily"){perMonth=21;}  // ~21 trading days/month
-  else{perMonth=4.33;}                       // ~4.33 weeks/month
-  return Math.max(2,Math.round(RANGE_MONTHS[state.range]*perMonth));
+  // Same bar math as the other horizons, ending at the latest date.
+  // Weekly 10Y is round(120 * 4.33) = 520 bars (about ten years).
+  const months=RANGE_MONTHS[state.range];
+  const perMonth=state.realRes==="daily"?21:4.33;
+  return Math.max(2,Math.round(months*perMonth));
 }
 function windowedCurrent(){
   const L=current.n+1, win=windowPointCount();
-  let i0=win===Infinity?0:Math.max(0,L-win);
+  let i0=Math.max(0,L-win);
   if(L-i0<2)i0=Math.max(0,L-2);
   const sl=a=>Array.isArray(a)?a.slice(i0):a;
   const companies={},benches={},ohlc={};
@@ -340,7 +340,8 @@ function firstFinite(a){
 }
 function compositeIndex(arrays){
   // Equal-weight of each series indexed to its own first valid close.
-  // a[0] is null for names that list after the window starts (Max: TSLA, GOOGL, NVDA, NOK, DJIA).
+  // a[0] is null when a name lists after the window starts. Those series
+  // rebase at their first valid close, so a later listing does not pull the basket.
   arrays=arrays.filter(a=>Array.isArray(a)&&a.length>1);
   if(!arrays.length)return [];
   const L=arrays[0].length, bases=arrays.map(firstFinite), out=new Array(L);
@@ -721,7 +722,7 @@ function loadData(attempt){
     });
 }
 // ---- shareable URL + X ----
-const RANGES=["1M","3M","6M","1Y","3Y","Max"];
+const RANGES=["1M","3M","6M","1Y","3Y","10Y"];
 const SCALE_FROM={indexed:"norm",norm:"norm",raw:"raw",log:"log"};
 function parseTickers(value, allowed){
   if(value==null)return null;
@@ -741,11 +742,18 @@ function listParam(flags, order){
   if(!on.length)return "none";
   return on.join(",");
 }
+function canonicalRange(value){
+  if(value==null)return null;
+  const key=String(value).trim().toLowerCase();
+  // Older links used Max for the full history. That view is now the last 10 years.
+  if(key==="max")return "10Y";
+  return RANGES.find(r=>r.toLowerCase()===key)||null;
+}
 function applyUrlState(){
   const q=new URLSearchParams(location.search);
   const range=q.get("range");
   if(range){
-    const hit=RANGES.find(r=>r.toLowerCase()===range.toLowerCase());
+    const hit=canonicalRange(range);
     if(hit)state.range=hit;
   }
   const chart=(q.get("chart")||"").toLowerCase();
@@ -775,7 +783,7 @@ function canonicalQuery(){
   const add=(k,v)=>{if(v!=null)parts.push(k+"="+v);};
   add("t", listParam(state.visible, UNIVERSE.map(c=>c.tk)));
   add("b", listParam(state.benchVisible, BENCHES.map(c=>c.tk)));
-  if(state.range!=="Max")add("range", state.range);
+  add("range", state.range);
   if(state.chart!=="lines")add("chart", state.chart);
   if(state.agg)add("agg", "combined");
   if(state.view==="raw")add("scale", "raw");
@@ -819,7 +827,7 @@ function displayName(key){
   if(key==="BMK")return "S&P + Dow";
   return key;
 }
-function horizonPhrase(){return state.range==="Max"?"the full history":state.range;}
+function horizonPhrase(){return state.range;}
 function shareSummary(W){
   const horizon=horizonPhrase();
   let name=null, chg=null, isSpx=false;
