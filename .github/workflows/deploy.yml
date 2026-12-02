@@ -35,7 +35,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          # "3.x" now resolves to Python 3.15, which Pillow 11.3.0 has no prebuilt
+          # wheel for, so pip tried to compile from source and failed (missing
+          # libjpeg). Pin to a version with wheels and bump deliberately.
+          python-version: "3.13"
       - name: Fetch + bake data into _site
         run: |
           python3 fetch_data.py --self-test
