@@ -44,15 +44,15 @@ GOLD = (232, 184, 75)
 GREEN = (95, 208, 160)
 RED = (228, 104, 95)
 
-# Same order and colors as index.html.
+# Same order and colors as the UNIVERSE list in index.html.
 COMPANIES = [
-    ("INTC", (0x6A, 0xA6, 0xF0)),
     ("NVDA", (0x8F, 0xD1, 0x4F)),
-    ("NOK", (0x7F, 0xD8, 0xD0)),
-    ("MSFT", (0xE8, 0xB8, 0x4B)),
-    ("TSLA", (0xE8, 0x9A, 0x5F)),
-    ("GOOGL", (0xC9, 0x8C, 0xE0)),
     ("AMD", (0xE4, 0x68, 0x5F)),
+    ("MU", (0x6A, 0xA6, 0xF0)),
+    ("TSM", (0x3D, 0xCF, 0xC4)),
+    ("AVGO", (0xC9, 0x8C, 0xE0)),
+    ("GOOGL", (0xF0, 0xA0, 0x5A)),
+    ("ANT", (0xF4, 0x72, 0xB6)),
 ]
 BENCHES = [
     ("SPX", "S&P 500", (0xF4, 0xEE, 0xE0), (8, 6)),
@@ -556,13 +556,14 @@ def _fixture():
         return [round(start_px + (end_px - start_px) * i / (n - 1), 4) for i in range(n)]
 
     series = {
-        "INTC": walk(30, 33),
         "NVDA": walk(100, 90),
-        "NOK": walk(5, 5.2),
-        "MSFT": walk(400, 420),
-        "TSLA": walk(200, 180),
-        "GOOGL": walk(150, 160),
         "AMD": walk(100, 250),
+        "MU": walk(80, 88),
+        "TSM": walk(140, 150),
+        "AVGO": walk(170, 160),
+        "GOOGL": walk(150, 160),
+        # Listed near the end of the sample. Leading empties, then a short run.
+        "ANT": [None] * (n - 6) + [80, 81, 82, 83, 84, 86],
     }
     benches = {"SPX": walk(5000, 5500), "DJIA": walk(40000, 42000)}
     return {
@@ -609,6 +610,30 @@ def self_test():
         sys.exit("card copy exceeds X's title or description limit")
     if not model["description"].startswith("AMD "):
         sys.exit("description should lead with the top mover")
+
+    page = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+    block = re.search(r"const UNIVERSE=\[(.*?)\];", page, re.S)
+    if not block:
+        sys.exit("index.html has no UNIVERSE")
+    page_tickers = re.findall(r'tk:"([A-Z]+)"', block.group(1))
+    card_tickers = [tk for tk, _ in COMPANIES]
+    if page_tickers != card_tickers:
+        sys.exit(f"universe order {page_tickers} != card {card_tickers}")
+    page_colors = {
+        tk: color.lower()
+        for tk, color in re.findall(r'tk:"([A-Z]+)"[^}]*?color:"(#[0-9a-fA-F]{6})"', block.group(1))
+    }
+    for tk, rgb in COMPANIES:
+        hex_color = "#{:02x}{:02x}{:02x}".format(*rgb)
+        if page_colors.get(tk) != hex_color:
+            sys.exit(f"{tk} color {hex_color} != page {page_colors.get(tk)}")
+
+    ant = next(row for row in model["rows"] if row["key"] == "ANT")
+    indexed = index_100(ant["raw"])
+    if indexed[0] is not None or not any(v is None for v in indexed) or not any(is_num(v) for v in indexed):
+        sys.exit("ANT short series was not drawn from its first close")
+    if ant["raw"][0] is not None:
+        sys.exit("ANT window should still start empty")
 
     image = draw_card(model)
     if image.size != (W, H):

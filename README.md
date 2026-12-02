@@ -1,9 +1,26 @@
 # TickerScope
 
-A static web app with no runtime dependencies, comparing seven equities (Intel,
-Nvidia, Nokia, Microsoft, Tesla, Google, AMD) against the S&P 500 and the Dow
-Jones. Line and candlestick views, an equal-weight combined index, horizon
-windows (1M, 3M, 6M, 1Y, 3Y, and 10Y), and indexed / raw / log scales.
+A static web app with no runtime dependencies. It charts seven stocks —
+Nvidia (NVDA), AMD, Micron (MU), TSMC (TSM), Broadcom (AVGO), Google (GOOGL),
+and Anthropic (ANT, Nasdaq, first traded 19 November 2026) — against the
+S&P 500 and the Dow. Line and candlestick views, an equal-weight combined
+index of the stocks you leave on, horizon windows (1M, 3M, 6M, 1Y, 3Y, and
+10Y), and indexed / raw / log scales.
+
+Click a ticker to show or hide it. All and None set the whole list.
+Alt-click, or hold a ticker, to show only that one. The chart needs at
+least one stock; with none selected it says so instead of drawing an empty
+index. The address bar keeps the subset in `t` (omitted when every stock is
+on, `none` when the list is clear). An older link with no `t` still shows
+every stock. Copy link and Share on X use that address, and the line they
+post is the move on the chart.
+
+Anthropic's history starts on 19 November 2026. Daily and weekly series
+begin at its first real close; earlier dates stay empty rather than zero.
+The combined index re-bases each selected stock at its first close inside
+the window, so a new listing does not need a full year of bars. A page with
+no range opens on 1M. 1M, 3M, and 6M use daily bars. 1Y, 3Y, and 10Y use
+the weekly series. 10Y is the last 520 weekly bars.
 
 - **Live:** https://andrey-stepantsov.github.io/tickerscope/
 - **Data** comes from the Yahoo Finance v8 chart API. CI runs `fetch_data.py`
@@ -24,12 +41,13 @@ python3 -m http.server              # then open http://localhost:8000
 Opening `index.html` via `file://` cannot load `data.json`; browsers block
 that fetch. Use a local server.
 
-The address bar keeps the current view (tickers, horizon, lines or candles,
-individual or combined, indexed / raw / log). Copy link and Share on X use
-that URL. A page with no range opens on 1M. The long horizon is
+The address bar keeps the current view (which stocks, horizon, lines or
+candles, individual or combined, indexed / raw / log). Copy link and Share
+on X use that URL. A page with no range opens on 1M. The long horizon is
 `range=10Y`. Older links with `range=Max` open as 10Y, and the address bar
-is rewritten to `range=10Y`. The post is one
-line: the move on screen versus the S&P 500, over the horizon you picked.
+is rewritten to `range=10Y`. The post is one line: the move on screen versus
+the S&P 500, over the horizon you picked. A combined view uses only the stocks
+that are turned on.
 
 ```
 python3 render_card.py --self-test
