@@ -26,8 +26,9 @@ that fetch. Use a local server.
 
 The address bar keeps the current view (tickers, horizon, lines or candles,
 individual or combined, indexed / raw / log). Copy link and Share on X use
-that URL. The long horizon is `range=10Y`. Older links with `range=Max` open
-as 10Y, and the address bar is rewritten to `range=10Y`. The post is one
+that URL. A page with no range opens on 1M. The long horizon is
+`range=10Y`. Older links with `range=Max` open as 10Y, and the address bar
+is rewritten to `range=10Y`. The post is one
 line: the move on screen versus the S&P 500, over the horizon you picked.
 
 ```

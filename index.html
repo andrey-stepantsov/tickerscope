@@ -173,12 +173,12 @@
             <button data-agg="combined">Combined</button>
           </div>
           <div class="seg range" id="rangeSeg">
-            <button data-range="1M">1M</button>
+            <button data-range="1M" class="on">1M</button>
             <button data-range="3M">3M</button>
             <button data-range="6M">6M</button>
             <button data-range="1Y">1Y</button>
             <button data-range="3Y">3Y</button>
-            <button data-range="10Y" class="on">10Y</button>
+            <button data-range="10Y">10Y</button>
           </div>
           <div class="seg" id="viewSeg">
             <button data-view="norm" class="on">Indexed = 100</button>
@@ -250,7 +250,7 @@ const COMPOSITE={
 const INSTR={};UNIVERSE.forEach(c=>INSTR[c.tk]=c);BENCHES.forEach(c=>INSTR[c.tk]=c);const RANGE_MONTHS={"1M":1,"3M":3,"6M":6,"1Y":12,"3Y":36,"10Y":120};
 
 const state={
-  mode:"real", real:null, view:"norm", agg:false, range:"10Y",
+  mode:"real", real:null, view:"norm", agg:false, range:"1M",
   chart:"lines", candleKey:"NVDA",
   visible:Object.fromEntries(UNIVERSE.map(c=>[c.tk,true])),
   benchVisible:Object.fromEntries(BENCHES.map(c=>[c.tk,true])),
