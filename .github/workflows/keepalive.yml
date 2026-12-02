@@ -1,0 +1,92 @@
+# Keeps the weekday price refresh from being switched off.
+#
+# GitHub disables every scheduled workflow in a public repository after 60 days
+# without repository activity. The schedule's own runs do not count as activity,
+# which is why "Build & deploy site" stopped: last push 2026-06-02, last
+# successful cron run #117 on 2026-11-16, workflow state disabled_inactivity.
+# A workflow in that state does not run, so it cannot re-enable itself.
+#
+# This file is new, so it starts out enabled. It does two jobs:
+#
+# 1. Recovery. On the merge that adds it, and on its own schedule, it enables
+#    deploy.yml only when GitHub has set disabled_inactivity, then dispatches
+#    one refresh. A workflow someone switched off by hand (disabled_manually)
+#    is left alone. Calling enable on an already-active workflow is not used
+#    as a timer reset: that side effect is undocumented, and GitHub removed the
+#    action that automated it for bypassing the inactivity policy.
+#
+# 2. Prevention. If main has had no commit for 40 days, this pushes one empty
+#    commit. That is repository activity, which is what the 60-day rule
+#    measures. It happens at most once per quiet stretch, and it does not touch
+#    the app. A push made with GITHUB_TOKEN does not start other workflows, so
+#    the empty commit neither loops nor redeploys the site.
+#
+# The schedule is Monday and Thursday so one missed run still commits before
+# day 60. The token needs contents: write (for the commit) and actions: write
+# (for the enable call). If the repository's Actions setting is "Read
+# repository contents", those permissions are capped and this job fails until
+# that setting is "Read and write".
+
+name: Keep schedule alive
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/keepalive.yml
+  schedule:
+    # 15:17 UTC, off the hour, twice a week. Not the data refresh.
+    - cron: "17 15 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Commit if main has been quiet for 40 days
+        run: |
+          set -euo pipefail
+          age_days=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "last commit on main: ${age_days} days ago"
+          if [ "$age_days" -lt 40 ]; then
+            echo "recent activity — no keepalive commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore: keepalive after ${age_days} quiet days"
+          git push origin HEAD:main
+
+      - name: Re-enable the data workflow if inactivity disabled it
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          state=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml" --jq .state)
+          echo "deploy.yml state: ${state}"
+          if [ "$state" = "active" ]; then
+            echo "deploy workflow already enabled"
+            exit 0
+          fi
+          if [ "$state" != "disabled_inactivity" ]; then
+            echo "leaving state ${state} unchanged"
+            exit 0
+          fi
+          gh api --method PUT "repos/${{ github.repository }}/actions/workflows/deploy.yml/enable"
+          echo "enabled deploy.yml"
+          gh workflow run deploy.yml --ref main \
+            || echo "enabled, but the dispatch failed — the next weekday cron will refresh, or run Build & deploy site from the Actions tab"
