@@ -44,7 +44,7 @@ GOLD = (232, 184, 75)
 GREEN = (95, 208, 160)
 RED = (228, 104, 95)
 
-# Same order and colors as index.html UNIVERSE.
+# Same order and colors as the UNIVERSE list in index.html.
 COMPANIES = [
     ("NVDA", (0x8F, 0xD1, 0x4F)),
     ("AMD", (0xE4, 0x68, 0x5F)),

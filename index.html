@@ -708,8 +708,11 @@ function chipEl(opts){
     <div class="meta"><div class="tk">${opts.tk}</div><div class="nm">${opts.nm}</div></div>
     <div class="chg" id="chg-${opts.id}">—</div>`;
   if(opts.stock){
+    const shown=!!state.visible[opts.stock];
     chip.setAttribute("role","button");
     chip.tabIndex=0;
+    chip.setAttribute("aria-pressed", shown?"true":"false");
+    chip.setAttribute("aria-label", opts.nm+", "+opts.tk);
     chip.title="Click to show or hide. Alt-click or hold to show only this stock.";
     bindStockControl(chip, opts.stock);
     chip.addEventListener("keydown",(e)=>{
