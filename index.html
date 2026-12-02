@@ -712,7 +712,7 @@ function chipEl(opts){
     chip.setAttribute("role","button");
     chip.tabIndex=0;
     chip.setAttribute("aria-pressed", shown?"true":"false");
-    chip.setAttribute("aria-label", opts.nm+", "+opts.tk);
+    chip.setAttribute("aria-label", opts.nm===opts.tk?opts.tk:(opts.nm+", "+opts.tk));
     chip.title="Click to show or hide. Alt-click or hold to show only this stock.";
     bindStockControl(chip, opts.stock);
     chip.addEventListener("keydown",(e)=>{
