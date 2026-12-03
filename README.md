@@ -3,17 +3,21 @@
 A static web app with no runtime dependencies. It charts seven stocks —
 Nvidia (NVDA), AMD, Micron (MU), TSMC (TSM), Broadcom (AVGO), Google (GOOGL),
 and Anthropic (ANT, Nasdaq, first traded 19 November 2026) — against the
-S&P 500 and the Dow. Line and candlestick views, an equal-weight combined
-index of the stocks you leave on, horizon windows (1M, 3M, 6M, 1Y, 3Y, and
-10Y), and indexed / raw / log scales.
+S&P 500, the Dow, and the Nasdaq-100. Line and candlestick views, an
+equal-weight combined index of the stocks you leave on, horizon windows
+(1M, 3M, 6M, 1Y, 3Y, and 10Y), and indexed / raw / log scales.
 
 Click a ticker to show or hide it. All and None set the whole list.
 Alt-click, or hold a ticker, to show only that one. The chart needs at
 least one stock; with none selected it says so instead of drawing an empty
-index. The address bar keeps the subset in `t` (omitted when every stock is
-on, `none` when the list is clear). An older link with no `t` still shows
-every stock. Copy link and Share on X use that address, and the line they
-post is the move on the chart.
+index. Benchmarks toggle the same way. The address bar keeps the subset in
+`t` (omitted when every stock is on, `none` when the list is clear) and the
+benchmarks in `b` (same rules, tickers `SPX`, `DJIA`, and `NDX`). An older
+link with no `t` still shows every stock, and a link with no `b` shows every
+benchmark. A link that already lists benchmarks, such as `b=SPX,DJIA`, keeps
+that list, so the Nasdaq-100 stays off until the link includes `NDX`. Copy
+link and Share on X use that address, and the line they post is the move on
+the chart.
 
 Anthropic's history starts on 19 November 2026. Daily and weekly series
 begin at its first real close; earlier dates stay empty rather than zero.
@@ -26,9 +30,13 @@ the weekly series. 10Y is the last 520 weekly bars.
 - **Data** comes from the Yahoo Finance v8 chart API. CI runs `fetch_data.py`
   and bakes `data.json` into the GitHub Pages deploy. Daily bars feed the
   1M–6M horizons. Weekly bars, folded onto one Monday calendar and starting in
-  1990, feed 1Y, 3Y, and 10Y. The fetch still starts in 1990 so the file
-  keeps history older than the chart window; 10Y is the last ten years of
-  that weekly series, ending at the latest bar. `data.json` is not committed.
+  1990, feed 1Y, 3Y, and 10Y. Benchmarks are the S&P 500 (`^GSPC`), the Dow
+  (`^DJI`), and the Nasdaq-100 (`^NDX`). Yahoo stamps `^DJI` on Wednesdays
+  for a long history request. `^NDX` matches the S&P: Monday stamps, plus one
+  bar dated "now" inside the open week. Both fold onto the same Monday
+  calendar as the stocks. The fetch still starts in 1990 so the file keeps
+  history older than the chart window; 10Y is the last ten years of that
+  weekly series, ending at the latest bar. `data.json` is not committed.
 
 ## Local development
 
@@ -41,13 +49,14 @@ python3 -m http.server              # then open http://localhost:8000
 Opening `index.html` via `file://` cannot load `data.json`; browsers block
 that fetch. Use a local server.
 
-The address bar keeps the current view (which stocks, horizon, lines or
-candles, individual or combined, indexed / raw / log). Copy link and Share
-on X use that URL. A page with no range opens on 1M. The long horizon is
-`range=10Y`. Older links with `range=Max` open as 10Y, and the address bar
-is rewritten to `range=10Y`. The post is one line: the move on screen versus
-the S&P 500, over the horizon you picked. A combined view uses only the stocks
-that are turned on.
+The address bar keeps the current view (which stocks, which benchmarks,
+horizon, lines or candles, individual or combined, indexed / raw / log).
+Copy link and Share on X use that URL. A page with no range opens on 1M. The
+long horizon is `range=10Y`. Older links with `range=Max` open as 10Y, and
+the address bar is rewritten to `range=10Y`. The post is one line: the move
+on screen versus the S&P 500, over the horizon you picked. A combined view
+uses only the stocks that are turned on. The equal-weight benchmark line
+includes the S&P 500, the Dow, and the Nasdaq-100.
 
 ```
 python3 render_card.py --self-test
@@ -56,9 +65,11 @@ python3 render_card.py --data data.json --out og.png --html index.html
 
 `render_card.py` needs Pillow. `fetch_data.py` does not. The card is a
 1200×628 PNG of the past year, indexed to 100, in the same colors as the
-page. GitHub Pages cannot draw a different image for each shared view, so
-every link unfurls this one card. The published file is `og-<hash>.png`;
-the hash is of the pixels, so a new chart is a new URL.
+page. The S&P 500 stays the headline comparison. The Dow and the Nasdaq-100
+are drawn with it, on a second legend line when the first line is full.
+GitHub Pages cannot draw a different image for each shared view, so every
+link unfurls this one card. The published file is `og-<hash>.png`; the hash
+is of the pixels, so a new chart is a new URL.
 
 ## Deploy
 

@@ -6,11 +6,11 @@ Yahoo Finance caps unscoped daily history. This script requests an explicit
 period instead: daily bars for the last 365 days, weekly bars from 1990.
 
 Weekly bars are stamped on different weekdays depending on the symbol.
-^DJI is Wednesday 00:00 America/New_York for a long history request; equities
-and ^GSPC are Monday, plus a last bar stamped "now" for the in-progress week.
-The master calendar is the Monday of each bar's week, so every symbol shares
-one ~52-bar year. Closes still forward-fill onto weeks a symbol did not trade;
-open/high/low stay empty on those weeks.
+^DJI is Wednesday 00:00 America/New_York for a long history request. Equities,
+^GSPC, and ^NDX are Monday, plus a last bar stamped "now" for the in-progress
+week. The master calendar is the Monday of each bar's week, so every symbol
+shares one ~52-bar year. Closes still forward-fill onto weeks a symbol did
+not trade; open/high/low stay empty on those weeks.
 
 Usage:
     python3 fetch_data.py
@@ -21,7 +21,7 @@ import urllib.request, urllib.parse, urllib.error
 from collections import Counter
 from zoneinfo import ZoneInfo
 
-# Equities only. S&P 500 and the Dow stay in BENCHES.
+# Equities only. S&P 500, the Dow, and the Nasdaq-100 stay in BENCHES.
 # ANT (Anthropic, PBC) first traded on Nasdaq on 2026-11-19, so its
 # printed history is a couple of weeks. Leading empty closes are expected.
 COMPANIES = {
@@ -33,7 +33,7 @@ COMPANIES = {
     "GOOGL": "GOOGL",
     "ANT": "ANT",
 }
-BENCHES = {"SPX": "^GSPC", "DJIA": "^DJI"}
+BENCHES = {"SPX": "^GSPC", "DJIA": "^DJI", "NDX": "^NDX"}
 LABELS = {**COMPANIES, **BENCHES}
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
@@ -130,8 +130,9 @@ def to_weekly_calendar(series):
     Collapse bars onto the Monday of their week.
 
     ^DJI's Wednesday bar and everyone else's Monday bar are the same week.
-    Equities also append a bar dated "now" inside the current week; that
-    updates the week's close and range and must not become a second point.
+    ^NDX matches ^GSPC: Monday stamps, plus a "now" bar inside the open week.
+    That mid-week bar updates the week's close and range and must not become
+    a second point. A stamp on any other weekday in the week folds the same way.
     """
     buckets = {}
     for date_str, bar in series.items():
@@ -353,6 +354,26 @@ def self_test():
     raw = {lbl: dict(folded) for lbl in COMPANIES}
     raw["SPX"] = dict(folded)
     raw["DJIA"] = to_weekly_calendar(wednesday)
+    # ^NDX is Monday like ^GSPC, plus one mid-week "now" quote. Folding must
+    # keep the Monday open, take the later close, and share SPX's Mondays.
+    # A Friday stamp (any other weekday) lands on that same Monday.
+    ndx_mondays = _mondays("2024-01-01", weeks, 300)
+    ndx_stamped = dict(ndx_mondays)
+    ndx_stamped[now] = {"o": 10, "h": 900, "l": 5, "c": 777}
+    ndx_folded = to_weekly_calendar(ndx_stamped)
+    assert set(ndx_folded) == set(folded)
+    assert len(ndx_folded) == weeks
+    assert all(datetime.date.fromisoformat(d).weekday() == 0 for d in ndx_folded)
+    assert ndx_folded[last_monday]["o"] == 300 + weeks - 1
+    assert ndx_folded[last_monday]["c"] == 777
+    assert ndx_folded[last_monday]["h"] == 900
+    assert ndx_folded[last_monday]["l"] == 5
+    friday = {}
+    for date_str, bar in ndx_mondays.items():
+        fri = datetime.date.fromisoformat(date_str) + datetime.timedelta(days=4)
+        friday[fri.isoformat()] = bar
+    assert set(to_weekly_calendar(friday)) == set(ndx_mondays)
+    raw["NDX"] = ndx_folded
     # ANT lists ~2 weeks before the end of the sample: two Monday bars.
     # That must align with leading empty closes and still pass the gate.
     last_two = sorted(folded)[-2:]
@@ -369,6 +390,12 @@ def self_test():
     # DJIA Wednesday landed on the equity Monday, with a real candle (not a null).
     assert ds["benchOhlc"]["DJIA"]["o"][0] is not None
     assert ds["benches"]["DJIA"][0] is not None
+    # NDX's mid-week quote joined the last Monday and did not add a date.
+    assert len(ds["benches"]["NDX"]) == len(ds["dates"]) == weeks
+    assert ds["benches"]["NDX"][-1] == 777
+    assert ds["benchOhlc"]["NDX"]["o"][-1] == 300 + weeks - 1
+    assert ds["benchOhlc"]["NDX"]["c"][-1] == 777
+    assert ds["dates"] == sorted(ndx_folded)
     null_ohlc = sum(1 for v in ds["ohlc"]["NVDA"]["o"] if v is None)
     assert null_ohlc == 0
     # Short listing: empty closes until the first print, then values. No fill before that.
