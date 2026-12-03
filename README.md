@@ -23,9 +23,21 @@ horizon and the aggregation, and the line they post is the move on the chart.
 
 Anthropic's history starts on 19 November 2026. Daily and weekly series
 begin at its first real close; earlier dates stay empty rather than zero.
-The combined index re-bases each selected stock at its first close inside
-the window, so a new listing does not need a full year of bars. A page
-opened with no query string opens on lines, the combined index, and 1M.
+The combined index is an equal-weight of the selected stocks that already
+have a close at or before the window's first bar. Closes forward-fill after
+the first print, so a number on that bar means the name was already listed.
+Each stock that qualifies is re-based at that close, and the line starts at
+100. A name that lists later is left out of the average for that window.
+The headline, the Companies count, the share line, and the baked card all
+use that same set. The page says so, for example "ANT not in the 1M average:
+listed Nov 19, 2026", and the count reads "equal-weight · 6 names". Once the
+window starts on or after the first close, the name joins on its own. If
+every selected name is in that position, the combined line stays empty and
+the page says why instead of printing a return. The individual chart still
+draws the listing from its first point and marks that point ("listed Nov
+19"). Weekly bars are stamped on Monday; a listing later that week still
+uses the daily session date. A page opened with no query string opens on
+lines, the combined index, and 1M.
 1M, 3M, and 6M use daily bars. 1Y, 3Y, and 10Y use the weekly series. 10Y
 is the last 520 weekly bars.
 
@@ -68,10 +80,11 @@ rewrites them. A link that already says `agg=combined` or `agg=individual`
 follows that value. The long horizon is `range=10Y`. Older links with
 `range=Max` open as 10Y, and the address bar is rewritten to `range=10Y`.
 The post is one line over the horizon you picked. The default page is the
-combined line chart, so that line is the headline: the selected stocks versus
-the indexes left on, and the spread. Other views still post the move on
-screen versus the S&P 500. A combined view uses only the stocks that are
-turned on.
+combined line chart, so that line is the headline: the selected stocks that
+cover the window versus the indexes left on, and the spread. Other views
+still post the move on screen versus the S&P 500. A combined view uses only
+the stocks that are turned on and that have a close at the start of the
+window.
 The equal-weight benchmark line includes the S&P 500, the Dow, and the
 Nasdaq-100.
 
@@ -85,14 +98,16 @@ params. An older link such as `?range=6M&agg=individual` still opens that
 view; it just does not unfurl a matching card, because X reads the HTML and
 not the query string.
 
-The baked card is every stock and every benchmark. Combined draws the
-equal-weight AI stack, solid gold, against the equal-weight S&P 500, Dow,
-and Nasdaq-100, dashed, indexed to 100. Individual draws each line. The
-headline on both is the page's pull line for that horizon, the two combined
-numbers and the spread, not a single stock. A subset or a hidden benchmark
-still shares that full card, and the link opens the subset. The note under
-the buttons says so. One card per horizon and aggregation is the set Pages
-can ship; a card per subset is not.
+The baked card is every stock and every benchmark that covers the horizon.
+Combined draws the equal-weight AI stack, solid gold, against the equal-weight
+S&P 500, Dow, and Nasdaq-100, dashed, indexed to 100. A name with no close at
+the window's first bar is left out of that line and out of the headline on
+both cards. Individual draws each line, and a listing's first point is
+labeled. The headline on both is the page's pull line for that horizon, the
+two combined numbers and the spread, not a single stock. A subset or a hidden
+benchmark still shares that full card, and the link opens the subset. The
+note under the buttons says so. One card per horizon and aggregation is the
+set Pages can ship; a card per subset is not.
 
 ```
 python3 render_card.py --self-test

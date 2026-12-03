@@ -10,7 +10,10 @@ Extra query params (a ticker subset, benchmarks, candles, scale) are kept.
 
 The combined card is the page's combined chart: the equal-weight AI stack
 (solid gold) against the equal-weight S&P 500, Dow, and Nasdaq-100 (dashed),
-indexed to 100. The individual card draws every stock and every benchmark.
+indexed to 100. A stock counts in that average only when it has a close at
+or before the window's first bar. A later listing is left out of the line,
+the headline, and the alt text, and the card says so. The individual card
+draws every stock and every benchmark, and marks a listing's first point.
 Both headlines are the page's pull line, the two combined numbers over that
 horizon, not a single-stock leader.
 
@@ -225,14 +228,114 @@ def first_finite(values):
     return None
 
 
+def covers_window(values):
+    """Close on the window's first bar. Same rule as coversWindow.
+
+    Closes forward-fill after the first print, so a number here is a real
+    close at or before that bar. A later listing is null and stays out.
+    """
+    if not isinstance(values, list) or not values:
+        return False
+    v = values[0]
+    return is_num(v) and v != 0
+
+
+def first_valid_index(values):
+    if not isinstance(values, list):
+        return None
+    for i, v in enumerate(values):
+        if is_num(v) and v != 0:
+            return i
+    return None
+
+
+def first_valid_date(series, dates):
+    idx = first_valid_index(series)
+    if idx is None or not dates or idx >= len(dates):
+        return None
+    return dates[idx]
+
+
+def _iso_day(iso):
+    try:
+        day = datetime.date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return None
+    return day
+
+
+def same_listing_week(daily_iso, weekly_iso):
+    """Weekly bars are Monday. A listing later that week is 0 to 6 days on."""
+    daily = _iso_day(daily_iso)
+    weekly = _iso_day(weekly_iso)
+    if daily is None or weekly is None:
+        return False
+    diff = (daily - weekly).days
+    return 0 <= diff <= 6
+
+
+def prefer_listing(daily_iso, weekly_iso, on_screen):
+    if daily_iso and weekly_iso and same_listing_week(daily_iso, weekly_iso):
+        return daily_iso
+    return on_screen
+
+
+def _pack_listing(pack, tk):
+    if not isinstance(pack, dict):
+        return None
+    return first_valid_date(pack.get("series", {}).get(tk), pack.get("dates"))
+
+
+def listing_iso(data, tk, series, dates):
+    """First session to name in the note. Monday stamps defer to that week's daily bar."""
+    on_screen = first_valid_date(series, dates)
+    if not isinstance(data, dict):
+        return on_screen
+    daily = _pack_listing(data.get("daily"), tk)
+    weekly = _pack_listing(data.get("weekly"), tk)
+    return prefer_listing(daily, weekly, on_screen)
+
+
+def fmt_month_day(iso, with_year):
+    day = _iso_day(iso)
+    if day is None:
+        return str(iso or "")
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    label = f"{months[day.month - 1]} {day.day}"
+    if with_year:
+        label += f", {day.year}"
+    return label
+
+
+def coverage_notes(tickers, companies, dates, range_key, data=None):
+    """Same sentence as coverageNotes on the page."""
+    parts = []
+    companies = companies or {}
+    for tk in tickers:
+        series = companies.get(tk)
+        if covers_window(series):
+            continue
+        when = listing_iso(data, tk, series, dates) if data is not None else first_valid_date(series, dates)
+        if when:
+            parts.append(f"{tk} not in the {range_key} average: listed {fmt_month_day(when, True)}")
+        else:
+            parts.append(f"{tk} not in the {range_key} average: no close in this window")
+    return " ".join(parts)
+
+
+def count_covering(tickers, companies):
+    companies = companies or {}
+    return sum(1 for tk in tickers if covers_window(companies.get(tk)))
+
+
 def composite_index(arrays):
     """Equal-weight of each series indexed to its own first valid close.
 
-    Same loop as compositeIndex on the page. A name that lists after the
-    window starts rebases at its first close, so it does not pull the basket
-    before it exists.
+    Same loop as compositeIndex on the page. A name counts only when its
+    first bar is already a close. A later listing is left out, so a short
+    return is not averaged with the rest of the window.
     """
-    arrays = [a for a in arrays if isinstance(a, list) and len(a) > 1]
+    arrays = [a for a in arrays if isinstance(a, list) and len(a) > 1 and covers_window(a)]
     if not arrays:
         return []
     length = len(arrays[0])
@@ -332,7 +435,7 @@ def as_of_label(human):
     return "AS OF " + human.upper()
 
 
-def card_copy(headline, agg, as_of):
+def card_copy(headline, agg, as_of, exclusion_note=""):
     title = headline if len(headline) <= 70 else headline[:69].rstrip() + "…"
     if agg == "combined":
         detail = (
@@ -344,7 +447,23 @@ def card_copy(headline, agg, as_of):
             f"Seven stocks versus the S&P 500, the Dow, and the Nasdaq-100, "
             f"indexed to 100, through {as_of}."
         )
+    # The long detail plus the note is a few characters over 200. The middle
+    # line keeps the S&P comparison and the note, which is what a share shows.
+    medium = (
+        f"Equal-weight vs the S&P 500, Dow, and Nasdaq-100, "
+        f"indexed to 100, through {as_of}."
+    )
+    short = f"Equal-weight, indexed to 100, through {as_of}."
     description = f"{headline}. {detail}"
+    if exclusion_note:
+        full = f"{headline}. {detail} {exclusion_note}"
+        mid = f"{headline}. {medium} {exclusion_note}"
+        if len(full) <= 200:
+            description = full
+        elif len(mid) <= 200:
+            description = mid
+        else:
+            description = f"{headline}. {short} {exclusion_note}"
     if len(description) > 200:
         room = 200 - len(headline) - 2
         if room < 16:
@@ -355,10 +474,10 @@ def card_copy(headline, agg, as_of):
     return title, description, headline
 
 
-def _line(key, label, color, dash, width, raw):
+def _line(key, label, color, dash, width, raw, listed=None):
     change = pct_change(raw)
     t = tenths(change)
-    return {
+    row = {
         "key": key,
         "label": label,
         "color": color,
@@ -368,6 +487,9 @@ def _line(key, label, color, dash, width, raw):
         "tenths": t,
         "pct": fmt_tenths(t, "%"),
     }
+    if listed:
+        row["listed"] = listed
+    return row
 
 
 def build_view(data, range_key, agg):
@@ -379,14 +501,17 @@ def build_view(data, range_key, agg):
     dates = window["dates"]
     if len(dates) < 2 or not window["companies"]:
         sys.exit(f"not enough data to draw {range_key} {agg}")
-    stack_raw = composite_index([window["companies"][tk] for tk, _ in COMPANIES if tk in window["companies"]])
+    tickers = [tk for tk, _ in COMPANIES if tk in window["companies"]]
+    note = coverage_notes(tickers, window["companies"], dates, range_key, data)
+    members = count_covering(tickers, window["companies"])
+    stack_raw = composite_index([window["companies"][tk] for tk in tickers])
     bench_raw = composite_index([window["benches"][tk] for tk, *_ in BENCHES if tk in window["benches"]])
     stack = tenths(pct_change(stack_raw))
     indexes = tenths(pct_change(bench_raw))
     spread = None if stack is None or indexes is None else stack - indexes
     as_of = human_date(dates[-1])
     headline = pull_sentence(stack, indexes, spread, range_key)
-    title, description, alt = card_copy(headline, agg, as_of)
+    title, description, alt = card_copy(headline, agg, as_of, note)
 
     if agg == "combined":
         # Indexes underneath, the AI stack on top. Same two series as the page.
@@ -404,7 +529,8 @@ def build_view(data, range_key, agg):
         for tk, color in COMPANIES:
             raw = window["companies"].get(tk)
             if raw:
-                lines.append(_line(tk, tk, color, None, 2.3, raw))
+                listed = None if covers_window(raw) else listing_iso(data, tk, raw, dates)
+                lines.append(_line(tk, tk, color, None, 2.3, raw, listed=listed))
     if not lines:
         sys.exit(f"no lines to draw for {range_key} {agg}")
     return {
@@ -420,6 +546,8 @@ def build_view(data, range_key, agg):
         "stack": stack,
         "indexes": indexes,
         "spread": spread,
+        "member_count": members,
+        "exclusion_note": note,
         "lines": lines,
     }
 
@@ -588,6 +716,42 @@ def _legend_rows(items, legend_font, max_w):
     return rows
 
 
+def _wrap_words(text, fnt, max_w):
+    if not text:
+        return []
+    words = text.split(" ")
+    lines, cur = [], ""
+    for word in words:
+        trial = word if not cur else cur + " " + word
+        if cur and text_width(fnt, trial) > max_w:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _draw_listing(draw, point, color, label, fnt, bounds):
+    """Small marker on the first point of a name that lists inside the window."""
+    x, y = point
+    r = px(3.2)
+    draw.ellipse((px(x) - r, px(y) - r, px(x) + r, px(y) + r), fill=color)
+    plot_l, plot_t, plot_r, plot_b = bounds
+    tw = text_width(fnt, label)
+    lx, ly = x + 6, y - 13
+    anchor = "lt"
+    if lx + tw > plot_r - 2:
+        lx = x - 6
+        anchor = "rt"
+    if ly < plot_t + 1:
+        ly = min(y + 4, plot_b - 14)
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        draw.text((px(lx + dx), px(ly + dy)), label, font=fnt, fill=PANEL, anchor=anchor)
+    draw.text((px(lx), px(ly)), label, font=fnt, fill=color, anchor=anchor)
+
+
 def draw_card(model):
     im = Image.new("RGB", (px(W), px(H)), BG)
     im = _glow(im)
@@ -623,10 +787,19 @@ def draw_card(model):
 
     axis_font = font("mono", 12)
     caption = font("mono", 11)
+    note_font = font("mono", 12)
     cap = "INDEXED TO 100"
+    note = model.get("exclusion_note") or ""
+    if note and model.get("member_count") is not None:
+        n = model["member_count"]
+        cap += f"  {MID}  {n} " + ("NAME" if n == 1 else "NAMES")
     draw.text((px(card[0] + 22), px(card_top + 16)), cap, font=caption, fill=FAINT, anchor="lt")
     view_label = ("COMBINED" if model["agg"] == "combined" else "INDIVIDUAL") + "  " + MID + "  " + model["range"]
     draw.text((px(card[2] - 22), px(card_top + 16)), view_label, font=caption, fill=FAINT, anchor="rt")
+    note_lines = _wrap_words(note, note_font, (card[2] - card[0]) - 44)
+    for i, line in enumerate(note_lines):
+        draw.text((px(card[0] + 22), px(card_top + 32 + i * 15)), line, font=note_font, fill=GOLD, anchor="lt")
+    note_h = 16 * len(note_lines)
 
     legend_font = font("mono", 15 if model["agg"] == "combined" else 13)
     items = [(ln["label"], ln["pct"], ln["color"], ln["dash"], ln["tenths"]) for ln in model["lines"]]
@@ -641,7 +814,7 @@ def draw_card(model):
     rows = _legend_rows(items, legend_font, max_legend)
     legend_block = 18 + len(rows) * 26
     plot_l, plot_r = 108, W - 64
-    plot_t = card_top + 46
+    plot_t = card_top + 46 + note_h
     plot_b = card[3] - legend_block - 28
     dates = model["dates"]
     n = len(dates) - 1
@@ -711,6 +884,7 @@ def draw_card(model):
         last_year = day.year
         last_full = label
 
+    list_font = font("mono", 11)
     for i, ln in enumerate(model["lines"]):
         runs = _polyline(indexed[i], x_of, y_of)
         _stroke(draw, runs, ln["color"], ln["width"] * SCALE, ln["dash"])
@@ -718,6 +892,15 @@ def draw_card(model):
             ex, ey = runs[-1][-1]
             r = px(4.2 if ln["dash"] is None else 3.4)
             draw.ellipse((px(ex) - r, px(ey) - r, px(ex) + r, px(ey) + r), fill=ln["color"])
+        elif runs and model["agg"] == "individual" and ln.get("listed"):
+            _draw_listing(
+                draw,
+                runs[0][0],
+                ln["color"],
+                "listed " + fmt_month_day(ln["listed"], False),
+                list_font,
+                (plot_l, plot_t, plot_r, plot_b),
+            )
 
     legend_top = plot_b + 40
     gap = 20
@@ -969,6 +1152,46 @@ def _expect(condition, message):
         sys.exit(message)
 
 
+def _js_coverage_test(html_text):
+    """Run the page's own coverage helpers, not a second copy of the rule."""
+    start = html_text.find("const MONTHS_SHORT=")
+    end = html_text.find("function indexedLevel(")
+    if start < 0 or end <= start:
+        sys.exit("index.html coverage functions were not found for the JS test")
+    body = html_text[start:end]
+    script = body + r"""
+function eq(got, expected, msg) {
+  const a = JSON.stringify(got), b = JSON.stringify(expected);
+  if (a !== b) { console.error(msg + ": " + a + " != " + b); process.exit(1); }
+}
+const late = compositeIndex([[100, 110, 120], [null, 50, 60]]);
+if (late.length !== 3 || late.some(function (v, i) { return Math.abs(v - [100, 110, 120][i]) > 1e-9; })) {
+  console.error("late listing: " + JSON.stringify(late));
+  process.exit(1);
+}
+eq(compositeIndex([[null, 50, 60]]), [], "only late");
+const both = compositeIndex([[100, 110], [80, 100]]);
+if (both[0] !== 100 || Math.abs(both[1] - 117.5) > 1e-9) {
+  console.error("covered " + JSON.stringify(both));
+  process.exit(1);
+}
+eq(countCovering(["NVDA", "ANT"], {NVDA:[10, 11], ANT:[null, 12]}), 1, "count");
+eq(coverageNotes(["ANT"], {ANT:[null, null, 97, 119]}, ["2026-11-04", "2026-11-05", "2026-11-19", "2026-12-03"], "1M"),
+   "ANT not in the 1M average: listed Nov 19, 2026", "note");
+eq(coverageNotes(["ANT"], {ANT:[null, null]}, ["2026-11-04", "2026-12-03"], "1M"),
+   "ANT not in the 1M average: no close in this window", "no close");
+eq(coverageNotes(["ANT", "NVDA"], {ANT:[97, 119], NVDA:[1, 2]}, ["2026-11-19", "2026-12-03"], "1M"), "", "quiet");
+eq(preferListing("2026-11-19", "2026-11-16", "2026-11-16"), "2026-11-19", "monday stamp");
+eq(preferListing("2026-11-26", "2026-10-26", "2026-11-26"), "2026-11-26", "on screen");
+if (fmtMonthDay("2026-11-19", false) !== "Nov 19") { console.error("short date"); process.exit(1); }
+"""
+    # One eval so the function declarations and the assertions share a scope.
+    runner = "eval(" + json.dumps(script) + ");\n"
+    proc = __import__("subprocess").run(["node", "-e", runner], capture_output=True, text=True)
+    if proc.returncode != 0:
+        sys.exit("JS coverage test failed\n" + proc.stdout + proc.stderr)
+
+
 def self_test():
     cases = {
         1.25: "+1.3%",
@@ -1005,10 +1228,34 @@ def self_test():
     _expect(window_points("10Y", False) == 520, "10Y weekly window")
     _expect(window_points("1M", False) == 4, "1M falls back to 4 weekly bars")
 
-    # A later listing rebases at its own first close and does not move the start.
+    # A later listing has no close on the first bar, so it is not in the average.
     mixed = composite_index([[100, 110, 120], [None, 50, 60]])
-    _expect(mixed == [100, 105, 120], f"composite {mixed}")
+    _expect(len(mixed) == 3 and all(abs(a - b) < 1e-9 for a, b in zip(mixed, [100, 110, 120])), f"composite {mixed}")
+    _expect(composite_index([[None, 50, 60]]) == [], "only a late listing should leave the average empty")
+    both = composite_index([[100, 110], [80, 100]])
+    _expect(both[0] == 100 and abs(both[1] - 117.5) < 1e-9, f"covered names stay in {both}")
     _expect(idx100(mixed)[0] == 100, "composite chart does not start at 100")
+    _expect(not covers_window([None, 50, 60]) and covers_window([50, 60]), "covers_window")
+    _expect(same_listing_week("2026-11-19", "2026-11-16"), "listing week")
+    _expect(not same_listing_week("2026-11-26", "2026-10-26"), "different weeks")
+    _expect(
+        prefer_listing("2026-11-19", "2026-11-16", "2026-11-16") == "2026-11-19",
+        "Monday stamp should defer to the session",
+    )
+    _expect(
+        prefer_listing("2026-11-26", "2026-10-26", "2026-11-26") == "2026-11-26",
+        "a truncated daily file must not replace the on-screen date",
+    )
+    _expect(
+        coverage_notes(["ANT"], {"ANT": [None, None, 97, 119]}, ["2026-11-04", "2026-11-05", "2026-11-19", "2026-12-03"], "1M")
+        == "ANT not in the 1M average: listed Nov 19, 2026",
+        "coverage note",
+    )
+    _expect(
+        coverage_notes(["ANT"], {"ANT": [97, 119]}, ["2026-11-19", "2026-12-03"], "1M") == "",
+        "a covered name should stay quiet",
+    )
+    _expect(count_covering(["NVDA", "ANT"], {"NVDA": [1, 2], "ANT": [None, 2]}) == 1, "count covering")
 
     data = _fixture()
     one_m = build_view(data, "1M", "combined")
@@ -1019,6 +1266,29 @@ def self_test():
     _expect(one_m["headline"] == headline_1m, f"1M headline {one_m['headline']}")
     _expect(one_m_ind["headline"] == headline_1m, "individual headline drifted from the combined numbers")
     _expect(one_m["title"] == one_m["headline"] == one_m["alt"], "alt text is not the headline")
+    ant_window = data["daily"]["series"]["ANT"][-21:]
+    ant_dates = data["daily"]["dates"][-21:]
+    ant_listed = next(ant_dates[i] for i, v in enumerate(ant_window) if is_num(v) and v != 0)
+    ant_note = f"ANT not in the 1M average: listed {fmt_month_day(ant_listed, True)}"
+    _expect(one_m["member_count"] == 6, f"1M counted {one_m['member_count']} names")
+    _expect(one_m["exclusion_note"] == ant_note, one_m["exclusion_note"])
+    _expect(ant_note in one_m["description"] and ant_note not in one_m["alt"], "note belongs in the description, not the alt")
+    _expect(one_m_ind["exclusion_note"] == ant_note, "individual card headline dropped the exclusion")
+    late = json.loads(json.dumps(data))
+    late["daily"]["series"]["ANT"] = [None] * (len(late["daily"]["dates"]) - 6) + _walk(6, 100, 180)
+    late_view = build_view(late, "1M", "combined")
+    _expect(late_view["headline"] == headline_1m, f"late listing moved the 1M stack: {late_view['headline']}")
+    _expect(late_view["member_count"] == 6, "late listing was counted")
+    covered = json.loads(json.dumps(data))
+    covered_n = len(covered["daily"]["dates"])
+    covered["daily"]["series"]["ANT"] = [None] * (covered_n - 21) + _walk(21, 100, 150)
+    # Daily and weekly first prints are not the same week in this edit, so the
+    # on-screen daily bar is the listing and ANT now covers the whole 1M window.
+    covered["weekly"]["series"]["ANT"] = [None] * len(covered["weekly"]["dates"])
+    covered_view = build_view(covered, "1M", "combined")
+    covered_headline = f"AI stack +15.7% vs indexes +2.0% over 1M {MID} spread +13.7 pts"
+    _expect(covered_view["headline"] == covered_headline, covered_view["headline"])
+    _expect(covered_view["member_count"] == 7 and covered_view["exclusion_note"] == "", "covered listing was left out")
     _expect(one_y["headline"] == headline_1y, f"1Y headline {one_y['headline']}")
     _expect(len(one_m["dates"]) == 21, f"1M drew {len(one_m['dates'])} bars")
     _expect(one_m["dates"][0] == data["daily"]["dates"][-21], "1M did not use the daily window")
@@ -1048,6 +1318,8 @@ def self_test():
     _expect(ind_keys == ["SPX", "DJIA", "NDX", "NVDA", "AMD", "MU", "TSM", "AVGO", "GOOGL", "ANT"], ind_keys)
     ant = one_m_ind["lines"][-1]
     _expect(ant["key"] == "ANT" and ant["indexed"][0] is None and any(is_num(v) for v in ant["indexed"]), "ANT short series")
+    _expect(ant.get("listed") == ant_listed, f"individual marker date {ant.get('listed')}")
+    _expect(all("listed" not in ln for ln in one_m["lines"]), "combined card should not mark a listing on the average")
     _expect(all(ln["dash"] for ln in one_m_ind["lines"][:3]), "benchmarks should stay dashed")
     _expect(all(ln["dash"] is None for ln in one_m_ind["lines"][3:]), "stocks should stay solid")
 
@@ -1056,6 +1328,8 @@ def self_test():
     fallback = build_view(weekly_only, "1M", "combined")
     _expect(len(fallback["dates"]) == 4, f"weekly 1M fallback drew {len(fallback['dates'])}")
     _expect(fallback["headline"] != headline_1m, "weekly fallback reused the daily headline")
+    _expect(fallback["member_count"] == 7 and fallback["exclusion_note"] == "", "a window ANT covers should count ANT")
+    _expect(one_y["member_count"] == 6 and one_y["exclusion_note"].startswith("ANT not in the 1Y average: listed "), one_y["exclusion_note"])
 
     page = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
     block = re.search(r"const UNIVERSE=\[(.*?)\];", page, re.S)
@@ -1085,6 +1359,10 @@ def self_test():
     _expect('perMonth=state.realRes==="daily"?21:4.33' in page, "page window formula changed")
     _expect("Math.round(months*perMonth)" in page, "page window formula changed")
     _expect('let s="AI stack "+fmtTenths(fig.stack,"%")+" vs indexes "+fmtTenths(fig.indexes,"%")+" over "+horizonPhrase();' in page, "page headline format changed")
+    _expect("a.length>1&&coversWindow(a)" in page, "page compositeIndex does not apply coverage")
+    _expect('not in the "+rangeKey+" average: listed ' in page, "page exclusion note format changed")
+    _expect("function preferListing(" in page and "function coversWindow(" in page, "page lost the coverage helpers")
+    _js_coverage_test(page)
     _expect('s+=" · spread "+fmtTenths(fig.spread," pts");' in page, "page spread format changed")
     _expect("<h1>AI Market <em>Pull</em></h1>" in page, "page heading is not AI Market Pull")
     _expect('property="og:site_name" content="AI Market Pull"' in page, "og:site_name is not AI Market Pull")
