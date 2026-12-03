@@ -1,11 +1,13 @@
-# TickerScope
+# AI Market Pull
 
-A static web app with no runtime dependencies. It charts seven stocks —
-Nvidia (NVDA), AMD, Micron (MU), TSMC (TSM), Broadcom (AVGO), Google (GOOGL),
-and Anthropic (ANT, Nasdaq, first traded 19 November 2026) — against the
-S&P 500, the Dow, and the Nasdaq-100. Line and candlestick views, an
-equal-weight combined index of the stocks you leave on, horizon windows
-(1M, 3M, 6M, 1Y, 3Y, and 10Y), and indexed / raw / log scales.
+How hard the AI stack is pulling the market. A static web app with no runtime
+dependencies. It charts seven stocks — Nvidia (NVDA), AMD, Micron (MU), TSMC
+(TSM), Broadcom (AVGO), Google (GOOGL), and Anthropic (ANT, Nasdaq, first
+traded 19 November 2026) — against the S&P 500, the Dow, and the Nasdaq-100.
+Line and candlestick views, an equal-weight combined index of the stocks you
+leave on, horizon windows (1M, 3M, 6M, 1Y, 3Y, and 10Y), and indexed / raw /
+log scales. The headline under the title is that stack against the indexes
+you leave on, over the horizon on screen, and the spread in percentage points.
 
 Click a ticker to show or hide it. All and None set the whole list.
 Alt-click, or hold a ticker, to show only that one. The chart needs at
@@ -65,9 +67,11 @@ stay individual, and the address bar gains `agg=individual` when the page
 rewrites them. A link that already says `agg=combined` or `agg=individual`
 follows that value. The long horizon is `range=10Y`. Older links with
 `range=Max` open as 10Y, and the address bar is rewritten to `range=10Y`.
-The post is one line: the move on screen versus the S&P 500, over the horizon
-you picked. The default page is the combined index, so its line is the basket
-versus the S&P 500. A combined view uses only the stocks that are turned on.
+The post is one line over the horizon you picked. The default page is the
+combined line chart, so that line is the headline: the selected stocks versus
+the indexes left on, and the spread. Other views still post the move on
+screen versus the S&P 500. A combined view uses only the stocks that are
+turned on.
 The equal-weight benchmark line includes the S&P 500, the Dow, and the
 Nasdaq-100. The share image is still the one past-year card for every link;
 it does not follow the aggregation on the page.

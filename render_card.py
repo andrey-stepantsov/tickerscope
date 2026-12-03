@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the TickerScope share card and stamp Open Graph / X tags.
+"""Draw the AI Market Pull share card and stamp Open Graph / X tags.
 
 The price fetcher stays stdlib-only. A PNG needs a rasterizer, and Pillow is
 the small option: one wheel with libpng and FreeType, no apt packages, no
@@ -203,13 +203,13 @@ def month_label(iso, with_year):
 
 def card_copy(leader, leader_pct, spx_pct, as_of):
     lp, sp = fmt_pct(leader_pct), fmt_pct(spx_pct)
-    title = f"TickerScope · {leader} {lp} vs S&P {sp}"
+    title = f"AI Market Pull · {leader} {lp} vs S&P {sp}"
     description = (
         f"{leader} {lp} versus the S&P 500 {sp} over the past year, through {as_of}. "
         "Seven stocks against the S&P 500, the Dow, and the Nasdaq-100."
     )
     alt = (
-        f"TickerScope chart, indexed to 100, for the past year through {as_of}. "
+        f"AI Market Pull chart, indexed to 100, for the past year through {as_of}. "
         f"{leader} {lp} versus the S&P 500 {sp}. The Dow and the Nasdaq-100 are on the chart."
     )
     if len(title) > 70:
@@ -315,7 +315,7 @@ def draw_card(model):
     draw.rectangle((0, 0, px(W), px(4)), fill=GOLD)
 
     display = font("display", 64)
-    italic = font("italic", 22)
+    italic = font("italic", 16)
     sans = font("sans", 18)
     mono = font("mono", 13)
     mono_sm = font("mono", 12)
@@ -334,7 +334,7 @@ def draw_card(model):
         size -= 2
     display = font("display", size)
 
-    _tracked(draw, 48, 32, "TICKERSCOPE", mono, GOLD, 3.2)
+    _tracked(draw, 48, 32, "AI MARKET PULL", mono, GOLD, 3.2)
     date_s = model["as_of"].upper()
     draw.text((px(W - 48), px(32)), date_s, font=mono, fill=FAINT, anchor="rt")
 
@@ -345,8 +345,9 @@ def draw_card(model):
 
     sub = f"vs the S&P 500 {sp}   ·   past year, indexed to 100"
     draw.text((px(50), px(128)), sub, font=sans, fill=DIM, anchor="lt")
-    lab_w = text_width(italic, "The Index Lab")
-    draw.text((px(W - 48 - lab_w), px(126)), "The Index Lab", font=italic, fill=GOLD, anchor="lt")
+    tag = "How hard the AI stack is pulling the market"
+    tag_w = text_width(italic, tag)
+    draw.text((px(W - 48 - tag_w), px(131)), tag, font=italic, fill=GOLD, anchor="lt")
 
     # Chart card, same panel treatment as the site.
     card = (40, 176, W - 40, H - 24)
@@ -612,7 +613,7 @@ def self_test():
     # so the window return is smaller than the full-sample double. Just check the sign and the winner.
     if model["returns"]["AMD"] <= model["returns"]["SPX"]:
         sys.exit("fixture AMD should beat the S&P 500")
-    if not model["title"].startswith("TickerScope · AMD "):
+    if not model["title"].startswith("AI Market Pull · AMD "):
         sys.exit(f"unexpected title {model['title']}")
     if len(model["title"]) > 70 or len(model["description"]) > 200:
         sys.exit("card copy exceeds X's title or description limit")
@@ -624,6 +625,8 @@ def self_test():
         sys.exit("title should keep the S&P comparison")
     if "Nasdaq-100" not in model["alt"] or "Dow" not in model["alt"] or "S&P 500" not in model["alt"]:
         sys.exit("image alt should name the S&P 500, the Dow, and the Nasdaq-100")
+    if not model["alt"].startswith("AI Market Pull chart"):
+        sys.exit("image alt should name AI Market Pull")
     bench_rows = [row for row in model["rows"] if row["bench"]]
     if [row["key"] for row in bench_rows] != ["SPX", "DJIA", "NDX"]:
         sys.exit(f"card benchmarks { [row['key'] for row in bench_rows] }")
@@ -664,6 +667,25 @@ def self_test():
         sys.exit(f"benchmark style {page_bench_style} != card {card_benches}")
     if not any(tk == "NDX" and nm == "Nasdaq-100" for tk, nm, _color, _dash in page_benches):
         sys.exit("page BENCHES is missing the Nasdaq-100 label")
+    if "<h1>AI Market <em>Pull</em></h1>" not in page:
+        sys.exit("page heading is not AI Market Pull")
+    if 'property="og:site_name" content="AI Market Pull"' not in page:
+        sys.exit("og:site_name is not AI Market Pull")
+    if "The Index Lab" in page or "TICKERSCOPE" in page or "· TickerScope" in page:
+        sys.exit("old brand is still user-facing on the page")
+    mono_f = font("mono", 13)
+    word = "AI MARKET PULL"
+    tracking = 3.2
+    word_w = text_width(mono_f, word) + tracking * (len(word) - 1)
+    date_w = text_width(mono_f, model["as_of"].upper())
+    if 48 + word_w + 28 + date_w > W - 48:
+        sys.exit("wordmark collides with the date")
+    tag_w = text_width(font("italic", 16), "How hard the AI stack is pulling the market")
+    sp = fmt_pct(model["returns"].get("SPX"))
+    sub = f"vs the S&P 500 {sp}   ·   past year, indexed to 100"
+    sub_w = text_width(font("sans", 18), sub)
+    if 50 + sub_w + 24 + tag_w > W - 48:
+        sys.exit("tagline collides with the card subtitle")
 
     ant = next(row for row in model["rows"] if row["key"] == "ANT")
     indexed = index_100(ant["raw"])
@@ -684,7 +706,7 @@ def self_test():
     if (width, height) != (W, H):
         sys.exit(f"PNG IHDR is {width}x{height}")
 
-    sample = """<!doctype html><title>TickerScope</title>
+    sample = """<!doctype html><title>AI Market Pull</title>
 <meta name="description" content="placeholder">
 <meta property="og:title" content="placeholder">
 <meta property="og:description" content="placeholder">
@@ -713,7 +735,7 @@ def self_test():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Render the TickerScope share card.")
+    parser = argparse.ArgumentParser(description="Render the AI Market Pull share card.")
     parser.add_argument("--data", default="data.json")
     parser.add_argument("--out", default="og.png")
     parser.add_argument("--html", help="HTML file whose og:/twitter: tags are rewritten")
