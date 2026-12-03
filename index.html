@@ -177,15 +177,15 @@
   <div class="grid">
     <div class="card chart-card">
       <div class="chart-head">
-        <div class="chart-title" id="chartTitle">Cumulative performance</div>
+        <div class="chart-title" id="chartTitle">Basket vs market · 7 stocks</div>
         <div class="seg-group">
           <div class="seg" id="chartSeg">
             <button data-chart="lines" class="on">Lines</button>
             <button data-chart="candles">Candles</button>
           </div>
           <div class="seg" id="aggSeg">
-            <button data-agg="individual" class="on">Individual</button>
-            <button data-agg="combined">Combined</button>
+            <button data-agg="individual">Individual</button>
+            <button data-agg="combined" class="on">Combined</button>
           </div>
           <div class="seg range" id="rangeSeg">
             <button data-range="1M" class="on">1M</button>
@@ -275,7 +275,7 @@ const COMPOSITE={
 const INSTR={};UNIVERSE.forEach(c=>INSTR[c.tk]=c);BENCHES.forEach(c=>INSTR[c.tk]=c);const RANGE_MONTHS={"1M":1,"3M":3,"6M":6,"1Y":12,"3Y":36,"10Y":120};
 
 const state={
-  mode:"real", real:null, view:"norm", agg:false, range:"1M",
+  mode:"real", real:null, view:"norm", agg:true, range:"1M",
   chart:"lines", candleKey:"NVDA",
   visible:Object.fromEntries(UNIVERSE.map(c=>[c.tk,true])),
   benchVisible:Object.fromEntries(BENCHES.map(c=>[c.tk,true])),
@@ -861,6 +861,11 @@ function loadData(attempt){
 // ---- shareable URL + X ----
 const RANGES=["1M","3M","6M","1Y","3Y","10Y"];
 const SCALE_FROM={indexed:"norm",norm:"norm",raw:"raw",log:"log"};
+// Combined is the default only for a bare URL. Older links omitted agg
+// because individual was the default, and those links always named some
+// other view (range, at least). A missing agg next to any of these stays
+// individual. New links always write agg, so a reload cannot fall into this.
+const LEGACY_VIEW_KEYS=["t","b","range","chart","scale","candle","idx"];
 function parseTickers(value, allowed){
   if(value==null)return null;
   const raw=String(value).trim();
@@ -898,6 +903,7 @@ function applyUrlState(){
   const agg=(q.get("agg")||"").toLowerCase();
   if(agg==="combined")state.agg=true;
   else if(agg==="individual")state.agg=false;
+  else if(LEGACY_VIEW_KEYS.some(k=>q.has(k)))state.agg=false;
   const scale=SCALE_FROM[(q.get("scale")||"").toLowerCase()];
   if(scale)state.view=scale;
   if(q.has("t")){
@@ -922,7 +928,7 @@ function canonicalQuery(){
   add("b", listParam(state.benchVisible, BENCHES.map(c=>c.tk)));
   add("range", state.range);
   if(state.chart!=="lines")add("chart", state.chart);
-  if(state.agg)add("agg", "combined");
+  add("agg", state.agg?"combined":"individual");
   if(state.view==="raw")add("scale", "raw");
   else if(state.view==="log")add("scale", "log");
   // Only the candlestick view is showing this name. Lines keep the last pick in
