@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TickerScope — seven stocks vs the S&amp;P 500</title>
-<meta name="description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Hide any stock; the equal-weight index follows the ones you leave on." />
+<meta name="description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Hide any stock; the equal-weight index follows the ones you leave on." />
 <link rel="canonical" href="https://andrey-stepantsov.github.io/tickerscope/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="TickerScope" />
 <meta property="og:url" content="https://andrey-stepantsov.github.io/tickerscope/" />
 <meta property="og:title" content="TickerScope — seven stocks vs the S&amp;P 500" />
-<meta property="og:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Hide any stock; the equal-weight index follows the ones you leave on." />
+<meta property="og:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Hide any stock; the equal-weight index follows the ones you leave on." />
 <!-- render_card.py rewrites the title, description, alt, and image on the published copy.
      The image is one daily card for every view: Pages cannot draw a per-link PNG.
      The filename is og-<hash>.png so a new chart is a new URL. -->
@@ -19,12 +19,12 @@
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="628" />
-<meta property="og:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500 over the past year." />
+<meta property="og:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500, the Dow, and the Nasdaq-100 over the past year." />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="TickerScope — seven stocks vs the S&amp;P 500" />
-<meta name="twitter:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Hide any stock; the equal-weight index follows the ones you leave on." />
+<meta name="twitter:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Hide any stock; the equal-weight index follows the ones you leave on." />
 <meta name="twitter:image" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
-<meta name="twitter:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500 over the past year." />
+<meta name="twitter:image:alt" content="TickerScope chart of seven stocks versus the S&amp;P 500, the Dow, and the Nasdaq-100 over the past year." />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,900&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -165,7 +165,7 @@
     <div class="brand">
       <div class="eyebrow">Markets Lab · Browser-side</div>
       <h1>The Index <em>Lab</em></h1>
-      <p>Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500 and the Dow. Show or hide any stock. The equal-weight index uses only the ones you leave on. Horizons run from 1M to 10Y.</p>
+      <p>Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Show or hide any stock. The equal-weight index uses only the ones you leave on. Horizons run from 1M to 10Y.</p>
     </div>
     <div class="ticker-clock">
       <div><b id="clock">—</b></div>
@@ -264,12 +264,13 @@ const UNIVERSE=[
   {tk:"ANT",   nm:"Anthropic",  color:"#f472b6"},
 ];
 const BENCHES=[
-  {tk:"SPX",  nm:"S&P 500",   px:5000,  mu:0.08, sig:0.15, color:"#f4eee0", dash:"8 6"},
-  {tk:"DJIA", nm:"Dow Jones", px:38000, mu:0.07, sig:0.13, color:"#aeb6c6", dash:"2 6"},
+  {tk:"SPX",  nm:"S&P 500",    px:5000,  mu:0.08, sig:0.15, color:"#f4eee0", dash:"8 6"},
+  {tk:"DJIA", nm:"Dow Jones",  px:38000, mu:0.07, sig:0.13, color:"#aeb6c6", dash:"2 6"},
+  {tk:"NDX",  nm:"Nasdaq-100", px:20000, mu:0.11, sig:0.18, color:"#9dc4f5", dash:"12 5"},
 ];
 const COMPOSITE={
   CMP:{label:"Companies", sub:"equal-weight · "+UNIVERSE.length+" names", color:"#e8b84b", dash:null, width:2.9},
-  BMK:{label:"S&P + Dow",  sub:"equal-weight benchmark",                   color:"#aeb6c6", dash:"8 6", width:2.6},
+  BMK:{label:"S&P + Dow + Nasdaq", sub:"equal-weight benchmark",          color:"#aeb6c6", dash:"8 6", width:2.6},
 };
 const INSTR={};UNIVERSE.forEach(c=>INSTR[c.tk]=c);BENCHES.forEach(c=>INSTR[c.tk]=c);const RANGE_MONTHS={"1M":1,"3M":3,"6M":6,"1Y":12,"3Y":36,"10Y":120};
 
@@ -354,7 +355,7 @@ function emptyMessage(){
   if(state.chart==="candles"&&!state.agg)return "";
   if(state.agg)return "No stocks selected. The combined index stays empty until at least one is on.";
   const benchesOn=BENCHES.some(c=>state.benchVisible[c.tk]);
-  if(benchesOn)return "No stocks selected. The S&P 500 and the Dow stay on the chart until you hide them.";
+  if(benchesOn)return "No stocks selected. The S&P 500, the Dow, and the Nasdaq-100 stay on the chart until you hide them.";
   return "No stocks selected. Choose a ticker, or All.";
 }
 function syncEmpty(){
@@ -959,8 +960,9 @@ function fmtPct(chg){
 function displayName(key){
   if(key==="SPX")return "S&P 500";
   if(key==="DJIA")return "Dow";
+  if(key==="NDX")return "Nasdaq-100";
   if(key==="CMP")return "Basket";
-  if(key==="BMK")return "S&P + Dow";
+  if(key==="BMK")return "S&P + Dow + Nasdaq";
   return key;
 }
 function horizonPhrase(){return state.range;}
@@ -984,7 +986,7 @@ function shareSummary(W){
         chg=seriesChange(compositeIndex(tickers.map(tk=>W.companies[tk])));
       }
     }else if(state.aggVisible.BMK){
-      name="S&P + Dow";
+      name=displayName("BMK");
       chg=seriesChange(compositeIndex(BENCHES.map(c=>W.benches[c.tk])));
     }
   }else{

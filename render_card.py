@@ -57,6 +57,7 @@ COMPANIES = [
 BENCHES = [
     ("SPX", "S&P 500", (0xF4, 0xEE, 0xE0), (8, 6)),
     ("DJIA", "Dow", (0xAE, 0xB6, 0xC6), (2, 6)),
+    ("NDX", "Nasdaq-100", (0x9D, 0xC4, 0xF5), (12, 5)),
 ]
 FONT_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
 FONTS = {
@@ -205,7 +206,7 @@ def card_copy(leader, leader_pct, spx_pct, as_of):
     title = f"TickerScope · {leader} {lp} vs S&P {sp}"
     description = (
         f"{leader} {lp} versus the S&P 500 {sp} over the past year, through {as_of}. "
-        "Seven stocks against the S&P 500 and the Dow."
+        "Seven stocks against the S&P 500, the Dow, and the Nasdaq-100."
     )
     alt = (
         f"TickerScope chart, indexed to 100, for the past year through {as_of}. "
@@ -451,11 +452,18 @@ def draw_card(model):
     for tk, pct, color, bench in items:
         label = tk + " " + pct
         pieces.append((tk, pct, color, bench, text_width(legend_font, label)))
-    row_w = sum(sw + 8 + pw for *_, pw in pieces) + gap * (len(pieces) - 1)
+    def row_width(row):
+        if not row:
+            return 0
+        return sum(sw + 8 + pw for *_, pw in row) + gap * (max(0, len(row) - 1))
+
+    company_pieces = [p for p in pieces if not p[3]]
+    bench_pieces = [p for p in pieces if p[3]]
     max_w = (card[2] - card[0]) - 48
-    if row_w > max_w and len(pieces) > 3:
-        # Companies, then a second line for the two benchmarks.
-        rows = [pieces[:-2], pieces[-2:]]
+    # Companies on the first line, every benchmark together on the next,
+    # so a third index does not sit in the middle of the stock row.
+    if company_pieces and bench_pieces and row_width(pieces) > max_w:
+        rows = [company_pieces, bench_pieces]
     else:
         rows = [pieces]
     legend_top = 536 if len(rows) == 1 else 522
@@ -565,7 +573,7 @@ def _fixture():
         # Listed near the end of the sample. Leading empties, then a short run.
         "ANT": [None] * (n - 6) + [80, 81, 82, 83, 84, 86],
     }
-    benches = {"SPX": walk(5000, 5500), "DJIA": walk(40000, 42000)}
+    benches = {"SPX": walk(5000, 5500), "DJIA": walk(40000, 42000), "NDX": walk(16000, 21000)}
     return {
         "meta": {"generated": "2026-12-02T00:00:00.000000Z", "end": dates[-1]},
         "weekly": {"dates": dates, "series": series, "benches": benches},
@@ -610,6 +618,16 @@ def self_test():
         sys.exit("card copy exceeds X's title or description limit")
     if not model["description"].startswith("AMD "):
         sys.exit("description should lead with the top mover")
+    if "Nasdaq-100" not in model["description"] or "Dow" not in model["description"]:
+        sys.exit("description should name the Dow and the Nasdaq-100")
+    if "vs S&P" not in model["title"]:
+        sys.exit("title should keep the S&P comparison")
+    bench_rows = [row for row in model["rows"] if row["bench"]]
+    if [row["key"] for row in bench_rows] != ["SPX", "DJIA", "NDX"]:
+        sys.exit(f"card benchmarks { [row['key'] for row in bench_rows] }")
+    ndx = bench_rows[-1]
+    if ndx["color"] != (0x9D, 0xC4, 0xF5) or ndx["dash"] != (12, 5):
+        sys.exit("Nasdaq-100 color or dash drifted from the page")
 
     page = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
     block = re.search(r"const UNIVERSE=\[(.*?)\];", page, re.S)
@@ -627,6 +645,23 @@ def self_test():
         hex_color = "#{:02x}{:02x}{:02x}".format(*rgb)
         if page_colors.get(tk) != hex_color:
             sys.exit(f"{tk} color {hex_color} != page {page_colors.get(tk)}")
+
+    bench_block = re.search(r"const BENCHES=\[(.*?)\];", page, re.S)
+    if not bench_block:
+        sys.exit("index.html has no BENCHES")
+    page_benches = re.findall(
+        r'tk:"([A-Z]+)"[^}]*?nm:"([^"]*)"[^}]*?color:"(#[0-9a-fA-F]{6})"[^}]*?dash:"([^"]*)"',
+        bench_block.group(1),
+    )
+    card_benches = [
+        (tk, "#{:02x}{:02x}{:02x}".format(*rgb), " ".join(str(n) for n in dash))
+        for tk, _label, rgb, dash in BENCHES
+    ]
+    page_bench_style = [(tk, color.lower(), dash) for tk, _nm, color, dash in page_benches]
+    if page_bench_style != card_benches:
+        sys.exit(f"benchmark style {page_bench_style} != card {card_benches}")
+    if not any(tk == "NDX" and nm == "Nasdaq-100" for tk, nm, _color, _dash in page_benches):
+        sys.exit("page BENCHES is missing the Nasdaq-100 label")
 
     ant = next(row for row in model["rows"] if row["key"] == "ANT")
     indexed = index_100(ant["raw"])
