@@ -210,7 +210,7 @@ def card_copy(leader, leader_pct, spx_pct, as_of):
     )
     alt = (
         f"TickerScope chart, indexed to 100, for the past year through {as_of}. "
-        f"{leader} {lp}, the S&P 500 {sp}."
+        f"{leader} {lp} versus the S&P 500 {sp}. The Dow and the Nasdaq-100 are on the chart."
     )
     if len(title) > 70:
         title = title[:69].rstrip() + "…"
@@ -622,6 +622,8 @@ def self_test():
         sys.exit("description should name the Dow and the Nasdaq-100")
     if "vs S&P" not in model["title"]:
         sys.exit("title should keep the S&P comparison")
+    if "Nasdaq-100" not in model["alt"] or "Dow" not in model["alt"] or "S&P 500" not in model["alt"]:
+        sys.exit("image alt should name the S&P 500, the Dow, and the Nasdaq-100")
     bench_rows = [row for row in model["rows"] if row["bench"]]
     if [row["key"] for row in bench_rows] != ["SPX", "DJIA", "NDX"]:
         sys.exit(f"card benchmarks { [row['key'] for row in bench_rows] }")
