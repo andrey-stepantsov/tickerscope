@@ -17,9 +17,9 @@ index. Benchmarks toggle the same way. The address bar keeps the subset in
 benchmarks in `b` (same rules, tickers `SPX`, `DJIA`, and `NDX`). An older
 link with no `t` still shows every stock, and a link with no `b` shows every
 benchmark. A link that already lists benchmarks, such as `b=SPX,DJIA`, keeps
-that list, so the Nasdaq-100 stays off until the link includes `NDX`. Copy
-link and Share on X use that address, and the line they post is the move on
-the chart.
+that list, so the Nasdaq-100 stays off until the link includes `NDX`. The
+address bar stays on this page. Copy link and Share on X use a stub for the
+horizon and the aggregation, and the line they post is the move on the chart.
 
 Anthropic's history starts on 19 November 2026. Daily and weekly series
 begin at its first real close; earlier dates stay empty rather than zero.
@@ -54,8 +54,8 @@ that fetch. Use a local server.
 
 The address bar keeps the current view (which stocks, which benchmarks,
 horizon, lines or candles, individual or combined, indexed / raw / log).
-Copy link and Share on X use that URL. Lines and the indexed scale stay out
-of the query when they are selected. The horizon is always written, including
+Lines and the indexed scale stay out of the query when they are selected.
+The horizon is always written, including
 1M. Aggregation is always written too, as `agg=combined` or `agg=individual`.
 Combined is the default now, and older links omitted `agg` to mean individual,
 so a missing `agg` can no longer mean "whatever the default is." A bare URL,
@@ -73,27 +73,43 @@ the indexes left on, and the spread. Other views still post the move on
 screen versus the S&P 500. A combined view uses only the stocks that are
 turned on.
 The equal-weight benchmark line includes the S&P 500, the Dow, and the
-Nasdaq-100. The share image is still the one past-year card for every link;
-it does not follow the aggregation on the page.
+Nasdaq-100.
+
+Copy link and Share on X do not post the address-bar URL. They post
+`/s/<range>-<agg>/` — twelve stubs, one per horizon and aggregation, for
+example `/s/1M-combined/` and `/s/6M-individual/`. A ticker subset, hidden
+benchmarks, candles, or another scale are appended as a query. The stub's
+tags point at the card for that horizon and aggregation, then a meta refresh
+and a script send a person to this page with `range`, `agg`, and those extra
+params. An older link such as `?range=6M&agg=individual` still opens that
+view; it just does not unfurl a matching card, because X reads the HTML and
+not the query string.
+
+The baked card is every stock and every benchmark. Combined draws the
+equal-weight AI stack, solid gold, against the equal-weight S&P 500, Dow,
+and Nasdaq-100, dashed, indexed to 100. Individual draws each line. The
+headline on both is the page's pull line for that horizon, the two combined
+numbers and the spread, not a single stock. A subset or a hidden benchmark
+still shares that full card, and the link opens the subset. The note under
+the buttons says so. One card per horizon and aggregation is the set Pages
+can ship; a card per subset is not.
 
 ```
 python3 render_card.py --self-test
-python3 render_card.py --data data.json --out og.png --html index.html
+python3 render_card.py --data data.json --site _site
 ```
 
-`render_card.py` needs Pillow. `fetch_data.py` does not. The card is a
-1200×628 PNG of the past year, indexed to 100, in the same colors as the
-page. The S&P 500 stays the headline comparison. The Dow and the Nasdaq-100
-are drawn with it, on a second legend line when the first line is full.
-GitHub Pages cannot draw a different image for each shared view, so every
-link unfurls this one card. The published file is `og-<hash>.png`; the hash
-is of the pixels, so a new chart is a new URL.
+`render_card.py` needs Pillow. `fetch_data.py` does not. Each card is a
+1200×628 PNG. The published file is `og-<range>-<agg>-<hash>.png`. The hash
+is of the file, so a new chart is a new URL and a cache cannot keep the
+previous one. The root page's tags are the default view, combined over 1M.
+`_site/` is build output and is not committed.
 
 ## Deploy
 
-`.github/workflows/deploy.yml` fetches data, renders the share card, and
-deploys to GitHub Pages on pushes to `main`, on weekday cron (21:17 UTC), and
-from the Actions tab.
+`.github/workflows/deploy.yml` fetches data, renders the twelve share cards
+and their stub pages, and deploys to GitHub Pages on pushes to `main`, on
+weekday cron (21:17 UTC), and from the Actions tab. Python stays on 3.13.
 
 GitHub turns scheduled workflows off in a public repo after 60 days without a
 commit. The cron running does not count, and a workflow that is already

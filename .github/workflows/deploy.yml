@@ -50,7 +50,9 @@ jobs:
           python3 render_card.py --self-test
           mkdir -p _site
           cp index.html data.json _site/
-          python3 render_card.py --data data.json --html _site/index.html --out _site/og.png
+          # One card and one /s/<range>-<agg>/ stub per horizon and aggregation.
+          # Root index.html is stamped with the default view, 1M combined.
+          python3 render_card.py --data data.json --site _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
