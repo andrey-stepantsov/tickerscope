@@ -22,9 +22,10 @@ the chart.
 Anthropic's history starts on 19 November 2026. Daily and weekly series
 begin at its first real close; earlier dates stay empty rather than zero.
 The combined index re-bases each selected stock at its first close inside
-the window, so a new listing does not need a full year of bars. A page with
-no range opens on 1M. 1M, 3M, and 6M use daily bars. 1Y, 3Y, and 10Y use
-the weekly series. 10Y is the last 520 weekly bars.
+the window, so a new listing does not need a full year of bars. A page
+opened with no query string opens on lines, the combined index, and 1M.
+1M, 3M, and 6M use daily bars. 1Y, 3Y, and 10Y use the weekly series. 10Y
+is the last 520 weekly bars.
 
 - **Live:** https://andrey-stepantsov.github.io/tickerscope/
 - **Data** comes from the Yahoo Finance v8 chart API. CI runs `fetch_data.py`
@@ -51,12 +52,25 @@ that fetch. Use a local server.
 
 The address bar keeps the current view (which stocks, which benchmarks,
 horizon, lines or candles, individual or combined, indexed / raw / log).
-Copy link and Share on X use that URL. A page with no range opens on 1M. The
-long horizon is `range=10Y`. Older links with `range=Max` open as 10Y, and
-the address bar is rewritten to `range=10Y`. The post is one line: the move
-on screen versus the S&P 500, over the horizon you picked. A combined view
-uses only the stocks that are turned on. The equal-weight benchmark line
-includes the S&P 500, the Dow, and the Nasdaq-100.
+Copy link and Share on X use that URL. Lines and the indexed scale stay out
+of the query when they are selected. The horizon is always written, including
+1M. Aggregation is always written too, as `agg=combined` or `agg=individual`.
+Combined is the default now, and older links omitted `agg` to mean individual,
+so a missing `agg` can no longer mean "whatever the default is." A bare URL,
+with no query string, opens on lines, combined, and 1M. Once the chart loads,
+that address becomes `range=1M&agg=combined`. An older link that already names
+a view and leaves `agg` out still opens as individual. `range=1M` is that
+older default, and `range=3Y&chart=candles` is an older candlestick link; both
+stay individual, and the address bar gains `agg=individual` when the page
+rewrites them. A link that already says `agg=combined` or `agg=individual`
+follows that value. The long horizon is `range=10Y`. Older links with
+`range=Max` open as 10Y, and the address bar is rewritten to `range=10Y`.
+The post is one line: the move on screen versus the S&P 500, over the horizon
+you picked. The default page is the combined index, so its line is the basket
+versus the S&P 500. A combined view uses only the stocks that are turned on.
+The equal-weight benchmark line includes the S&P 500, the Dow, and the
+Nasdaq-100. The share image is still the one past-year card for every link;
+it does not follow the aggregation on the page.
 
 ```
 python3 render_card.py --self-test
