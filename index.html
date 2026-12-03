@@ -4,27 +4,27 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>AI Market Pull — seven stocks vs the S&amp;P 500</title>
-<meta name="description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Hide any stock; the equal-weight index follows the ones you leave on." />
+<meta name="description" content="Equal-weight AI stack versus the S&amp;P 500, the Dow, and the Nasdaq-100 over 1M, indexed to 100." />
 <link rel="canonical" href="https://andrey-stepantsov.github.io/tickerscope/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="AI Market Pull" />
 <meta property="og:url" content="https://andrey-stepantsov.github.io/tickerscope/" />
-<meta property="og:title" content="AI Market Pull — seven stocks vs the S&amp;P 500" />
-<meta property="og:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Hide any stock; the equal-weight index follows the ones you leave on." />
-<!-- render_card.py rewrites the title, description, alt, and image on the published copy.
-     The image is one daily card for every view: Pages cannot draw a per-link PNG.
-     The filename is og-<hash>.png so a new chart is a new URL. -->
-<meta property="og:image" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
-<meta property="og:image:secure_url" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
+<meta property="og:title" content="AI Market Pull — AI stack vs the indexes over 1M" />
+<meta property="og:description" content="Equal-weight AI stack versus the S&amp;P 500, the Dow, and the Nasdaq-100 over 1M, indexed to 100." />
+<!-- render_card.py stamps the title, description, alt, and image on the published copy.
+     Root tags are the default view: combined lines over 1M.
+     Other shares unfurl from /s/<range>-<agg>/, each with its own og-<range>-<agg>-<hash>.png. -->
+<meta property="og:image" content="https://andrey-stepantsov.github.io/tickerscope/og-1M-combined.png" />
+<meta property="og:image:secure_url" content="https://andrey-stepantsov.github.io/tickerscope/og-1M-combined.png" />
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="628" />
-<meta property="og:image:alt" content="AI Market Pull chart of seven stocks versus the S&amp;P 500, the Dow, and the Nasdaq-100 over the past year." />
+<meta property="og:image:alt" content="AI Market Pull chart of the combined AI stack versus the combined indexes over 1M, indexed to 100." />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="AI Market Pull — seven stocks vs the S&amp;P 500" />
-<meta name="twitter:description" content="Nvidia, AMD, Micron, TSMC, Broadcom, Google, and Anthropic versus the S&amp;P 500, the Dow, and the Nasdaq-100. Hide any stock; the equal-weight index follows the ones you leave on." />
-<meta name="twitter:image" content="https://andrey-stepantsov.github.io/tickerscope/og.png" />
-<meta name="twitter:image:alt" content="AI Market Pull chart of seven stocks versus the S&amp;P 500, the Dow, and the Nasdaq-100 over the past year." />
+<meta name="twitter:title" content="AI Market Pull — AI stack vs the indexes over 1M" />
+<meta name="twitter:description" content="Equal-weight AI stack versus the S&amp;P 500, the Dow, and the Nasdaq-100 over 1M, indexed to 100." />
+<meta name="twitter:image" content="https://andrey-stepantsov.github.io/tickerscope/og-1M-combined.png" />
+<meta name="twitter:image:alt" content="AI Market Pull chart of the combined AI stack versus the combined indexes over 1M, indexed to 100." />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,900&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -168,6 +168,8 @@
   .share-row .btn{min-height:44px;padding:0 16px}
   .share-status{font-family:var(--mono);font-size:12px;color:var(--gold);min-height:1.2em}
   .share-preview{margin-top:10px;font-family:var(--mono);font-size:12.5px;color:var(--ink-dim);line-height:1.5;overflow-wrap:anywhere}
+  .share-note{margin-top:8px;font-family:var(--mono);font-size:11.5px;color:var(--ink-faint);line-height:1.45}
+  .share-note[hidden]{display:none}
   @media(max-width:640px){.share-row .btn{flex:1 1 140px}}
   footer{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11px;
     color:var(--ink-faint);line-height:1.7;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
@@ -255,6 +257,7 @@
         <span class="share-status" id="shareStatus" role="status" aria-live="polite"></span>
       </div>
       <p class="share-preview" id="sharePreview">Loading the latest view…</p>
+      <p class="share-note" id="shareNote" hidden></p>
     </div>
   </div>
 
@@ -1099,8 +1102,33 @@ function currentShareText(){
   if(!current)return "AI Market Pull";
   return shareSummary(windowedCurrent());
 }
+function cardIsExact(){
+  // The baked card is every stock and every benchmark, lines, indexed to 100.
+  // A subset, a hidden benchmark, candles, or another scale still shares that
+  // card for the horizon. The stub query opens the view the person actually set.
+  if(!UNIVERSE.every(c=>state.visible[c.tk]))return false;
+  if(!BENCHES.every(c=>state.benchVisible[c.tk]))return false;
+  if(state.chart!=="lines"||state.view!=="norm")return false;
+  if(state.agg&&!(state.aggVisible.CMP&&state.aggVisible.BMK))return false;
+  return true;
+}
+function shareUrl(){
+  const aggName=state.agg?"combined":"individual";
+  let path=location.pathname;
+  if(/\/index\.html$/i.test(path))path=path.slice(0,-"index.html".length);
+  if(!path.endsWith("/"))path+="/";
+  path=path.replace(/s\/[0-9A-Za-z]+-(?:combined|individual)\/$/,"");
+  const extra=[];
+  canonicalQuery().split("&").forEach(part=>{
+    if(!part)return;
+    const key=part.split("=")[0];
+    if(key==="range"||key==="agg")return;
+    extra.push(part);
+  });
+  return location.origin+path+"s/"+state.range+"-"+aggName+"/"+(extra.length?"?"+extra.join("&"):"");
+}
 function intentForCurrent(){
-  return "https://x.com/intent/post?text="+encodeURIComponent(currentShareText())+"&url="+encodeURIComponent(location.href);
+  return "https://x.com/intent/post?text="+encodeURIComponent(currentShareText())+"&url="+encodeURIComponent(shareUrl());
 }
 function syncShare(W){
   writeUrl();
@@ -1108,6 +1136,16 @@ function syncShare(W){
   const preview=document.getElementById("sharePreview");
   if(preview)preview.textContent=text;
   document.title=text;
+  const note=document.getElementById("shareNote");
+  if(note){
+    if(cardIsExact()){
+      note.hidden=true;
+      note.textContent="";
+    }else{
+      note.hidden=false;
+      note.textContent="The preview card is the full indexed line chart for this horizon. The link still opens this view.";
+    }
+  }
   const shareBtn=document.getElementById("shareX");
   const copyBtn=document.getElementById("copyLink");
   if(shareBtn)shareBtn.disabled=false;
@@ -1122,7 +1160,7 @@ document.getElementById("shareX").addEventListener("click",()=>{
   window.open(intentForCurrent(), "_blank", "noopener,noreferrer");
 });
 document.getElementById("copyLink").addEventListener("click", async ()=>{
-  const url=location.href;
+  const url=shareUrl();
   const btn=document.getElementById("copyLink");
   let ok=false;
   try{
