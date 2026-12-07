@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Draw one AI Market Pull share card per horizon and aggregation.
+"""Draw AI Market Pull share cards and the stub pages that carry them.
 
 Static Pages cannot paint a different image per query string, and X reads
-Open Graph tags from the HTML it fetches, ignoring the query. This script
-renders twelve cards — 1M, 3M, 6M, 1Y, 3Y, 10Y, each combined and individual —
-and a small stub page per view. The stub carries that view's image and
-headline, then sends people to the chart with the matching range and agg.
-Extra query params (a ticker subset, benchmarks, candles, scale) are kept.
+Open Graph tags from the HTML it fetches, ignoring the query, and caches
+that card by the page URL. This script renders twelve latest cards — 1M,
+3M, 6M, 1Y, 3Y, 10Y, each combined and individual — plus the same twelve
+for every trading day in the last 30 calendar days. Each stub carries that
+window's image and headline, then sends people to the chart. Dated stubs
+live at /s/<YYYY-MM-DD>/<range>-<agg>/ and pass asof. The undated stubs stay
+at /s/<range>-<agg>/ and always show the latest bar.
+
+A request older than those 30 days has no file. 404.html, which GitHub
+Pages serves for a missing path, carries a neutral card with no figures and
+redirects to the chart with asof still set. Every number is computed from
+data.json at build time. Nothing is committed.
 
 The combined card is the page's combined chart: the equal-weight AI stack
 (solid gold) against the equal-weight S&P 500, Dow, and Nasdaq-100 (dashed),
@@ -15,7 +22,8 @@ or before the window's first bar. A later listing is left out of the line,
 the headline, and the alt text, and the card says so. The individual card
 draws every stock and every benchmark, and marks a listing's first point.
 Both headlines are the page's pull line, the two combined numbers over that
-horizon, not a single-stock leader.
+horizon, not a single-stock leader. An as-of date ends the window on the
+last trading bar on or before that date, the same slice the page uses.
 
 The price fetcher stays stdlib-only. A PNG needs a rasterizer, and Pillow is
 the small option: one wheel with libpng and FreeType, no apt packages.
@@ -32,9 +40,12 @@ import io
 import json
 import math
 import re
+import shutil
 import sys
 import tempfile
+import time
 from decimal import Decimal, ROUND_HALF_UP
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -47,6 +58,9 @@ RANGES = ("1M", "3M", "6M", "1Y", "3Y", "10Y")
 AGGS = ("combined", "individual")
 DEFAULT_RANGE = "1M"
 DEFAULT_AGG = "combined"
+# Dated stubs for every trading day in this many calendar days, ending on
+# the latest bar. The page's CARD_HISTORY_DAYS must stay equal to this.
+HISTORY_DAYS = 30
 RANGE_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12, "3Y": 36, "10Y": 120}
 DAILY_RANGES = {"1M", "3M", "6M"}
 
@@ -119,6 +133,7 @@ def px(n):
     return int(round(n * SCALE))
 
 
+@lru_cache(maxsize=None)
 def font(kind, css_px):
     path = FONT_DIR / FONTS[kind]
     if not path.is_file():
@@ -396,14 +411,57 @@ def slice_series(values, i0, n):
     return part[:n]
 
 
-def window_view(data, range_key):
+def end_index(dates, asof):
+    """Last bar on or before asof. -1 when every bar is later.
+
+    `asof` of None is the latest bar. Same binary search as resolveEndIndex
+    on the page: ISO dates compare in chronological order.
+    """
+    if not dates:
+        return -1
+    if not asof:
+        return len(dates) - 1
+    target = str(asof)[:10]
+    lo, hi = 0, len(dates)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if str(dates[mid])[:10] <= target:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo - 1
+
+
+def window_bounds(n, win, end):
+    """Inclusive end index to a slice [i0, i1).
+
+    Matches windowedCurrent. A missing end (nothing on or before the date,
+    or a one-bar end) uses the earliest end that still fills the window.
+    The slice keeps at least two bars when the series has them. An end inside
+    the series but before a full window stays put, so the page can show a
+    short history instead of jumping forward.
+    """
+    if n <= 0:
+        return 0, 0
+    earliest = min(n - 1, max(win - 1, 1 if n > 1 else 0))
+    if end is None or end < 0 or (n > 1 and end < 1):
+        end = earliest
+    end = min(max(int(end), 0), n - 1)
+    i1 = end + 1
+    i0 = max(0, i1 - win)
+    if i1 - i0 < 2 and n >= 2:
+        i0 = max(0, i1 - 2)
+        if i1 - i0 < 2:
+            i1 = min(n, i0 + 2)
+    return i0, i1
+
+
+def window_view(data, range_key, asof=None):
     pack, daily = resolve_pack(data, range_key)
     dates = pack["dates"]
     win = window_points(range_key, daily)
-    i0 = max(0, len(dates) - win)
-    if len(dates) - i0 < 2:
-        i0 = max(0, len(dates) - 2)
-    n = len(dates) - i0
+    i0, i1 = window_bounds(len(dates), win, end_index(dates, asof))
+    n = i1 - i0
     companies = {}
     for tk, _color in COMPANIES:
         raw = pack.get("series", {}).get(tk)
@@ -415,7 +473,7 @@ def window_view(data, range_key):
         if isinstance(raw, list) and len(raw) > 1:
             benches[tk] = slice_series(raw, i0, n)
     return {
-        "dates": dates[i0:i0 + n],
+        "dates": dates[i0:i1],
         "daily": daily,
         "companies": companies,
         "benches": benches,
@@ -492,12 +550,12 @@ def _line(key, label, color, dash, width, raw, listed=None):
     return row
 
 
-def build_view(data, range_key, agg):
+def build_view(data, range_key, agg, asof=None):
     if range_key not in RANGE_MONTHS:
         sys.exit(f"unknown range {range_key}")
     if agg not in AGGS:
         sys.exit(f"unknown agg {agg}")
-    window = window_view(data, range_key)
+    window = window_view(data, range_key, asof)
     dates = window["dates"]
     if len(dates) < 2 or not window["companies"]:
         sys.exit(f"not enough data to draw {range_key} {agg}")
@@ -969,14 +1027,65 @@ def stamp_html(html_text, title, description, alt, image_url):
     return html_text
 
 
-def stub_html(model, image_url):
-    """A share page X can read, which sends a person on to the chart."""
+def draw_neutral_card():
+    """Branding only. No percent, no date, no index level — nothing X could cache as a number."""
+    im = Image.new("RGB", (px(W), px(H)), BG)
+    im = _glow(im)
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((0, 0, px(W), px(4)), fill=GOLD)
+    mono = font("mono", 13)
+    _tracked(draw, MARGIN, 48, BRAND, mono, GOLD, BRAND_TRACKING)
+    display = italic = None
+    size = 72
+    while size > 36:
+        display = font("display", size)
+        italic = font("italic", size)
+        width = text_width(display, "AI Market ") + text_width(italic, "Pull")
+        if width <= W - MARGIN * 2:
+            break
+        size -= 2
+    y = 220
+    x = MARGIN
+    draw.text((px(x), px(y)), "AI Market ", font=display, fill=INK, anchor="lt")
+    x += text_width(display, "AI Market ")
+    draw.text((px(x), px(y)), "Pull", font=italic, fill=GOLD, anchor="lt")
+    sub_size = 22
+    while sub_size > 14 and text_width(font("italic", sub_size), TAGLINE) > W - MARGIN * 2:
+        sub_size -= 1
+    sub = font("italic", sub_size)
+    draw.text((px(MARGIN), px(y + size + 18)), TAGLINE, font=sub, fill=GOLD, anchor="lt")
+    rule_y = y + size + 62
+    draw.line((px(MARGIN), px(rule_y), px(MARGIN + 160), px(rule_y)), fill=GOLD, width=max(1, SCALE))
+    return im.resize((W, H), Image.Resampling.LANCZOS)
+
+
+NEUTRAL_TITLE = "AI Market Pull"
+NEUTRAL_DESCRIPTION = TAGLINE + "."
+NEUTRAL_ALT = "AI Market Pull. " + TAGLINE + "."
+
+
+def stub_html(model, image_url, origin, asof=None):
+    """A share page X can read, which sends a person on to the chart.
+
+    Dated stubs set asof from the path and ignore a query asof, so the card
+    and the chart are the same day. Undated stubs leave asof unset and still
+    pass a query asof through, which is how an old link can name a day.
+    """
+    origin = origin.rstrip("/")
     range_key = model["range"]
     agg = model["agg"]
-    dest = f"range={range_key}&agg={agg}"
-    # Resolved against the stub directory (trailing slash or index.html).
-    # The script below also handles a URL that lost the trailing slash.
-    refresh = "../../?" + dest
+    if asof:
+        dest = f"range={range_key}&agg={agg}&asof={asof}"
+        refresh = "../../../?" + dest
+        stub_url = f"{origin}/s/{asof}/{range_key}-{agg}/"
+        up = "../../../"
+        skip = 'if (key === "range" || key === "agg" || key === "asof") return;'
+    else:
+        dest = f"range={range_key}&agg={agg}"
+        refresh = "../../?" + dest
+        stub_url = f"{origin}/s/{range_key}-{agg}/"
+        up = "../../"
+        skip = 'if (key === "range" || key === "agg") return;'
     title = model["title"]
     description = model["description"]
     alt = model["alt"]
@@ -991,7 +1100,7 @@ def stub_html(model, image_url):
 <meta name="description" content="{e(description)}" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="AI Market Pull" />
-<meta property="og:url" content="{e(SITE)}/s/{range_key}-{agg}/" />
+<meta property="og:url" content="{e(stub_url)}" />
 <meta property="og:title" content="{e(title)}" />
 <meta property="og:description" content="{e(description)}" />
 <meta property="og:image" content="{e(image_url)}" />
@@ -1011,12 +1120,12 @@ def stub_html(model, image_url):
   var dest = new URLSearchParams({json.dumps(dest)});
   var extra = new URLSearchParams(location.search);
   extra.forEach(function (value, key) {{
-    if (key === "range" || key === "agg") return;
+    {skip}
     dest.set(key, value);
   }});
   var path = location.pathname.replace(/\\/index\\.html$/i, "/");
-  var root = path.replace(/\\/s\\/[^/]+\\/?$/, "/");
-  if (root === path) root = "../../";
+  var root = path.replace(/\\/s\\/(?:\\d{{4}}-\\d{{2}}-\\d{{2}}\\/)?[^/]+\\/?$/, "/");
+  if (root === path) root = "{up}";
   var target = root + "?" + dest.toString();
   if (location.hash) target += location.hash;
   location.replace(target);
@@ -1030,41 +1139,191 @@ def stub_html(model, image_url):
 """
 
 
-def _image_name(range_key, agg, blob):
-    digest = hashlib.sha256(blob).hexdigest()[:10]
-    return f"og-{range_key}-{agg}-{digest}.png"
+def fallback_html(image_url, origin):
+    """What GitHub Pages serves when a dated stub was not built.
+
+    The tags point at the neutral card. The script reads the date out of the
+    requested path — Pages keeps that URL — and opens the chart with asof.
+    There is no meta refresh: a crawler that followed one would land on the
+    latest card and show today's numbers for an old link.
+    """
+    origin = origin.rstrip("/")
+    e = lambda s: html.escape(s, quote=True)
+    title, description, alt = NEUTRAL_TITLE, NEUTRAL_DESCRIPTION, NEUTRAL_ALT
+    home = origin + "/"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>{e(title)}</title>
+<meta name="description" content="{e(description)}" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="AI Market Pull" />
+<meta property="og:title" content="{e(title)}" />
+<meta property="og:description" content="{e(description)}" />
+<meta property="og:image" content="{e(image_url)}" />
+<meta property="og:image:secure_url" content="{e(image_url)}" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="628" />
+<meta property="og:image:alt" content="{e(alt)}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="{e(title)}" />
+<meta name="twitter:description" content="{e(description)}" />
+<meta name="twitter:image" content="{e(image_url)}" />
+<meta name="twitter:image:alt" content="{e(alt)}" />
+<script>
+(function () {{
+  var path = location.pathname.replace(/\\/index\\.html$/i, "/");
+  var m = path.match(/\\/s\\/(\\d{{4}}-\\d{{2}}-\\d{{2}})\\/(1M|3M|6M|1Y|3Y|10Y)-(combined|individual)\\/?$/);
+  var go = document.getElementById("go");
+  if (!m) return;
+  var dest = new URLSearchParams("range=" + m[2] + "&agg=" + m[3] + "&asof=" + m[1]);
+  var extra = new URLSearchParams(location.search);
+  extra.forEach(function (value, key) {{
+    if (key === "range" || key === "agg" || key === "asof") return;
+    dest.set(key, value);
+  }});
+  var root = path.replace(/\\/s\\/\\d{{4}}-\\d{{2}}-\\d{{2}}\\/(?:1M|3M|6M|1Y|3Y|10Y)-(?:combined|individual)\\/?$/, "/");
+  if (root === path) root = "/";
+  var target = root + "?" + dest.toString();
+  if (location.hash) target += location.hash;
+  if (go) go.setAttribute("href", target);
+  location.replace(target);
+}})();
+</script>
+</head>
+<body style="background:#0d0f14;color:#e9e4d8;font-family:Georgia,serif;margin:48px">
+<p>This share is older than the cards baked for the recent trading days.</p>
+<p><a id="go" href="{e(home)}" style="color:#e8b84b">Continue to AI Market Pull</a></p>
+</body>
+</html>
+"""
 
 
-def write_site(data, site, html_path, origin):
+def _iso(value):
+    return str(value)[:10]
+
+
+def calendar_dates(data):
+    """Union of daily and weekly bars, so a Monday the weekly series owns is included."""
+    if not isinstance(data, dict):
+        return []
+    found = []
+    weekly = _pack(data.get("weekly"))
+    if weekly is None:
+        weekly = _pack(data)
+    for pack in (_pack(data.get("daily")), weekly):
+        if not pack:
+            continue
+        for day in pack.get("dates") or []:
+            found.append(_iso(day))
+    return sorted(set(found))
+
+
+def recent_trading_days(data, history_days):
+    """Trading days in the last `history_days` calendar days, ending on the latest bar.
+
+    The window is inclusive: the latest bar and the day `history_days - 1`
+    before it. The page uses the same count in CARD_HISTORY_DAYS.
+    """
+    if not history_days or history_days <= 0:
+        return []
+    dates = calendar_dates(data)
+    if not dates:
+        return []
+    anchor = datetime.date.fromisoformat(dates[-1])
+    start = (anchor - datetime.timedelta(days=history_days - 1)).isoformat()
+    end = anchor.isoformat()
+    return [day for day in dates if start <= day <= end]
+
+
+def _store_png(site, blob, prefix, cache):
+    """Write a PNG once. A later card with the same bytes reuses the file."""
+    digest = hashlib.sha256(blob).hexdigest()
+    hit = cache.get(digest)
+    if hit:
+        return hit
+    name = f"{prefix}-{digest[:10]}.png"
+    (site / name).write_bytes(blob)
+    cache[digest] = name
+    return name
+
+
+def _write_stub(site, model, image_url, origin, asof=None):
+    range_key = model["range"]
+    agg = model["agg"]
+    stub_dir = site / "s" / asof / f"{range_key}-{agg}" if asof else site / "s" / f"{range_key}-{agg}"
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    (stub_dir / "index.html").write_text(stub_html(model, image_url, origin, asof=asof), encoding="utf-8")
+
+
+def write_site(data, site, html_path, origin, history_days=HISTORY_DAYS):
+    t0 = time.perf_counter()
     origin = origin.rstrip("/")
     site = Path(site)
     site.mkdir(parents=True, exist_ok=True)
     for stale in site.glob("og-*.png"):
         stale.unlink()
+    stub_root = site / "s"
+    if stub_root.exists():
+        shutil.rmtree(stub_root)
+    cache = {}
+    # (range, agg, snapped end date) -> absolute image URL. The same end bar
+    # is one drawing, shared by every request date that snaps to it.
+    image_for_end = {}
     models = {}
     images = {}
-    for range_key in RANGES:
-        for agg in AGGS:
-            model = build_view(data, range_key, agg)
+    draws = 0
+
+    def card_for(range_key, agg, asof):
+        nonlocal draws
+        model = build_view(data, range_key, agg, asof)
+        end = _iso(model["dates"][-1])
+        key = (range_key, agg, end)
+        if key not in image_for_end:
+            prefix = f"og-{range_key}-{agg}" if asof is None else f"og-{end}-{range_key}-{agg}"
             image = draw_card(model)
             if image.size != (W, H):
                 sys.exit(f"{range_key} {agg} card is {image.size}, expected {(W, H)}")
-            blob = png_bytes(image)
-            name = _image_name(range_key, agg, blob)
-            (site / name).write_bytes(blob)
-            image_url = f"{origin}/{name}"
-            stub_dir = site / "s" / f"{range_key}-{agg}"
-            stub_dir.mkdir(parents=True, exist_ok=True)
-            # og:url in the stub uses the public origin; image URL uses `origin`
-            # so a local preview can still point at a chosen host.
-            page = stub_html(model, image_url)
-            if origin != SITE:
-                page = page.replace(f"{SITE}/s/{range_key}-{agg}/", f"{origin}/s/{range_key}-{agg}/")
-            (stub_dir / "index.html").write_text(page, encoding="utf-8")
+            name = _store_png(site, png_bytes(image), prefix, cache)
+            image_for_end[key] = f"{origin}/{name}"
+            draws += 1
+        return model, image_for_end[key]
+
+    for range_key in RANGES:
+        for agg in AGGS:
+            model, image_url = card_for(range_key, agg, None)
+            _write_stub(site, model, image_url, origin)
             models[(range_key, agg)] = model
             images[(range_key, agg)] = image_url
             print(f"{range_key} {agg}: {model['headline']}")
             print(f"  {image_url}")
+
+    days = recent_trading_days(data, history_days)
+    dated = 0
+    for day in days:
+        for range_key in RANGES:
+            for agg in AGGS:
+                model, image_url = card_for(range_key, agg, day)
+                _write_stub(site, model, image_url, origin, asof=day)
+                dated += 1
+    if days:
+        print(f"dated: {days[0]} → {days[-1]} ({len(days)} trading days, {dated} stubs)")
+    else:
+        print("dated: none")
+
+    neutral = draw_neutral_card()
+    if neutral.size != (W, H):
+        sys.exit(f"neutral card is {neutral.size}, expected {(W, H)}")
+    neutral_name = _store_png(site, png_bytes(neutral), "og-neutral", cache)
+    neutral_url = f"{origin}/{neutral_name}"
+    draws += 1
+    (site / "404.html").write_text(fallback_html(neutral_url, origin), encoding="utf-8")
+    print(f"neutral: {neutral_url}")
+
     default = models[(DEFAULT_RANGE, DEFAULT_AGG)]
     default_url = images[(DEFAULT_RANGE, DEFAULT_AGG)]
     if html_path:
@@ -1074,6 +1333,17 @@ def write_site(data, site, html_path, origin):
         stamped = stamp_html(path.read_text(encoding="utf-8"), default["title"], default["description"], default["alt"], default_url)
         path.write_text(stamped, encoding="utf-8")
         print(f"stamped {path} with {DEFAULT_RANGE} {DEFAULT_AGG}")
+
+    elapsed = time.perf_counter() - t0
+    pngs = [p for p in site.glob("og-*.png") if p.is_file()]
+    png_total = sum(p.stat().st_size for p in pngs)
+    stub_files = list(stub_root.rglob("*.html")) if stub_root.is_dir() else []
+    stub_total = sum(p.stat().st_size for p in stub_files)
+    print(
+        f"render {elapsed:.2f}s · {draws} cards drawn · "
+        f"{len(pngs)} pngs {png_total / 1e6:.2f} MB · "
+        f"{len(stub_files)} stubs {stub_total / 1e6:.2f} MB"
+    )
     return models, images
 
 
@@ -1292,6 +1562,53 @@ def self_test():
     _expect(one_y["headline"] == headline_1y, f"1Y headline {one_y['headline']}")
     _expect(len(one_m["dates"]) == 21, f"1M drew {len(one_m['dates'])} bars")
     _expect(one_m["dates"][0] == data["daily"]["dates"][-21], "1M did not use the daily window")
+    # asof None is the old slice: the last `win` bars, at least two.
+    daily_dates = data["daily"]["dates"]
+    win_1m = window_points("1M", True)
+    i0, i1 = window_bounds(len(daily_dates), win_1m, end_index(daily_dates, None))
+    _expect(i0 == max(0, len(daily_dates) - win_1m) and i1 == len(daily_dates), "latest bounds drifted")
+    older = daily_dates[-8]
+    older_view = build_view(data, "1M", "combined", asof=older)
+    _expect(older_view["dates"][-1] == older, f"asof did not end on {older}")
+    _expect(older_view["dates"][0] == daily_dates[-8 - (win_1m - 1)], "asof window did not walk back")
+    _expect(older_view["headline"] != one_m["headline"], "an earlier 1M window reused the latest headline")
+    day_after = (datetime.date.fromisoformat(daily_dates[-1]) + datetime.timedelta(days=1)).isoformat()
+    _expect(day_after not in daily_dates, "fixture's next day is unexpectedly a bar")
+    snapped = build_view(data, "1M", "combined", asof=day_after)
+    _expect(snapped["dates"][-1] == daily_dates[-1] and snapped["headline"] == one_m["headline"], "day after the last bar should snap to it")
+    ancient = build_view(data, "1M", "combined", asof="1999-01-01")
+    _expect(ancient["dates"][-1] == daily_dates[win_1m - 1] and len(ancient["dates"]) == win_1m, "a date before the series should use the earliest full window")
+    partial_i = 10
+    partial = build_view(data, "1M", "combined", asof=daily_dates[partial_i])
+    _expect(partial["dates"][-1] == daily_dates[partial_i] and partial["dates"][0] == daily_dates[0], "a short asof should keep the partial window")
+
+    # ANT joins the 1M average only once the window starts on or after its first close.
+    flip_n = 80
+    flip_dates = _weekdays(datetime.date(2026, 12, 3), flip_n)
+    list_at = flip_n - 40
+    slope = _walk(flip_n, 100, 180)
+    flip_companies = {tk: list(slope) for tk, _ in COMPANIES if tk != "ANT"}
+    flip_companies["ANT"] = [None] * list_at + _walk(flip_n - list_at, 50, 220)
+    flip_benches = {tk: _walk(flip_n, 1000, 1100) for tk, *_ in BENCHES}
+    flip = {
+        "daily": {"dates": flip_dates, "series": flip_companies, "benches": flip_benches},
+        "weekly": {"dates": flip_dates[-12:], "series": {tk: slope[-12:] for tk, _ in COMPANIES}, "benches": {tk: flip_benches[tk][-12:] for tk, *_ in BENCHES}},
+    }
+    flip_latest = build_view(flip, "1M", "combined")
+    _expect(flip_latest["member_count"] == 7 and flip_latest["exclusion_note"] == "", "ANT should cover the latest 1M window in the flip fixture")
+    flip_end = list_at + 5
+    flip_early = build_view(flip, "1M", "combined", asof=flip_dates[flip_end])
+    _expect(flip_early["dates"][-1] == flip_dates[flip_end], "flip asof end")
+    _expect(flip_early["member_count"] == 6 and flip_early["exclusion_note"].startswith("ANT not in the 1M average: listed "), flip_early["exclusion_note"])
+    _expect(flip_early["headline"] != flip_latest["headline"], "including ANT should change the 1M headline")
+
+    history = recent_trading_days(data, HISTORY_DAYS)
+    _expect(history and history[-1] == daily_dates[-1], "history should end on the latest bar")
+    history_start = (datetime.date.fromisoformat(history[-1]) - datetime.timedelta(days=HISTORY_DAYS - 1)).isoformat()
+    _expect(all(history_start <= day <= history[-1] for day in history), "history left the 30-day window")
+    _expect(len(history) < len(set(daily_dates) | set(data["weekly"]["dates"])), "30 calendar days should not be the whole fixture")
+    _expect(recent_trading_days(data, 0) == [], "history_days 0 should bake no dated stubs")
+    _expect(data["weekly"]["dates"][-1] in history, "the latest weekly Monday in the window should be a trading day")
     _expect(one_m["daily"] is True and one_y["daily"] is False, "1Y should be weekly and 1M daily")
     _expect(len(one_y["dates"]) == 52, f"1Y drew {len(one_y['dates'])} bars")
     _expect(one_y["dates"][0] == data["weekly"]["dates"][-52], "1Y did not use the weekly window")
@@ -1369,9 +1686,14 @@ def self_test():
     _expect("The Index Lab" not in page and "TICKERSCOPE" not in page and "· TickerScope" not in page, "old brand is still user-facing")
     _expect('name="twitter:card" content="summary_large_image"' in page, "twitter card type missing on the page")
     _expect("function shareUrl()" in page, "share buttons should build a stub URL")
-    _expect('path+"s/"+state.range+"-"+aggName+"/"' in page, "share URL is not /s/<range>-<agg>/")
+    _expect('path+"s/"+day+"/"+state.range+"-"+aggName+"/"' in page, "share URL is not /s/<date>/<range>-<agg>/")
     _expect("function cardIsExact()" in page, "share note lost the exact-card check")
     _expect('key==="range"||key==="agg"' in page, "share URL must leave range and agg to the stub path")
+    _expect('id="scrubber"' in page and 'id="scrubReset"' in page, "the as-of scrubber is missing")
+    _expect('q.get("asof")' in page, "the page does not read asof")
+    _expect(f"const CARD_HISTORY_DAYS={HISTORY_DAYS}" in page, "page history window drifted from render_card.py")
+    legacy = re.search(r"const LEGACY_VIEW_KEYS=\[(.*?)\]", page)
+    _expect(legacy and "asof" not in legacy.group(1), "asof must not turn a bare link into the legacy individual view")
 
     brand_w = text_width(font("mono", 13), BRAND) + BRAND_TRACKING * (len(BRAND) - 1)
     date_w = text_width(font("mono", 13), as_of_label(one_m["as_of"]))
@@ -1415,7 +1737,7 @@ def self_test():
         site = Path(tmp)
         html_path = site / "index.html"
         html_path.write_text(page, encoding="utf-8")
-        models, images = write_site(data, site, html_path, SITE)
+        models, images = write_site(data, site, html_path, SITE, history_days=2)
         root = html_path.read_text(encoding="utf-8")
         default_url = images[(DEFAULT_RANGE, DEFAULT_AGG)]
         _expect(default_url in root, "root card is not the 1M combined image")
@@ -1444,6 +1766,48 @@ def self_test():
         _expect(images[("1M", "combined")] not in stub_6m, "6M stub reused the 1M card")
         _expect(images[("1M", "combined")] != images[("1M", "individual")], "combined and individual shared one file")
 
+        baked_days = recent_trading_days(data, 2)
+        _expect(len(baked_days) >= 2, f"expected two trading days, got {baked_days}")
+        for day in baked_days:
+            for range_key in RANGES:
+                for agg in AGGS:
+                    stub_path = site / "s" / day / f"{range_key}-{agg}" / "index.html"
+                    _expect(stub_path.is_file(), f"missing dated stub {stub_path}")
+                    model = build_view(data, range_key, agg, asof=day)
+                    stub = stub_path.read_text(encoding="utf-8")
+                    image_url = re.search(r'property="og:image" content="([^"]+)"', stub).group(1)
+                    _expect(html.escape(model["alt"], quote=True) in stub, f"{day} {range_key} {agg} alt drifted from the as-of headline")
+                    _expect(model["alt"] == model["headline"], "dated alt drifted from the headline")
+                    _expect(f'property="og:url" content="{SITE}/s/{day}/{range_key}-{agg}/"' in stub, "dated og:url")
+                    _expect(f'http-equiv="refresh" content="0;url=../../../?range={range_key}&amp;agg={agg}&amp;asof={day}"' in stub, "dated refresh")
+                    _expect('if (key === "range" || key === "agg" || key === "asof") return;' in stub, "dated stub must keep its own asof")
+                    _expect("location.replace(target);" in stub, "dated stub missing redirect")
+                    _expect((site / image_url.rsplit("/", 1)[-1]).is_file(), f"missing dated card {image_url}")
+        latest_day = baked_days[-1]
+        latest_stub = (site / "s" / latest_day / "1M-combined" / "index.html").read_text(encoding="utf-8")
+        _expect(images[("1M", "combined")] in latest_stub, "the latest dated stub should reuse the undated card")
+        older_day = baked_days[0]
+        older_stub = (site / "s" / older_day / "1M-combined" / "index.html").read_text(encoding="utf-8")
+        _expect(images[("1M", "combined")] not in older_stub, "an earlier day reused the latest 1M card")
+
+        neutral_files = list(site.glob("og-neutral-*.png"))
+        _expect(len(neutral_files) == 1, f"neutral card files: {neutral_files}")
+        neutral = Image.open(neutral_files[0])
+        _expect(neutral.size == (W, H), f"neutral size {neutral.size}")
+        fallback = (site / "404.html").read_text(encoding="utf-8")
+        neutral_url = f"{SITE}/{neutral_files[0].name}"
+        _expect(f'property="og:image" content="{neutral_url}"' in fallback, "404 does not point at the neutral card")
+        _expect('name="twitter:card" content="summary_large_image"' in fallback, "404 twitter card")
+        for key in ("og:title", "og:description", "og:image:alt", "twitter:title", "twitter:description", "twitter:image:alt"):
+            got = re.search(r'(?:property|name)="' + re.escape(key) + r'" content="([^"]*)"', fallback)
+            _expect(got, f"404 missing {key}")
+            text = html.unescape(got.group(1))
+            _expect("%" not in text and not re.search(r"\d", text), f"404 {key} has a number: {text}")
+        _expect("location.replace(target);" in fallback, "404 does not redirect")
+        _expect('dest.set(key, value);' in fallback, "404 dropped passthrough params")
+        _expect("&asof=" in fallback, "404 redirect dropped asof")
+        _expect(not re.search(r'http-equiv="refresh"', fallback), "404 meta refresh would send X to the latest card")
+
     print("self-test ok")
     print(f"  fixture 1M: {one_m['headline']}")
     print(f"  fixture 1Y: {one_y['headline']}")
@@ -1452,9 +1816,11 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description="Render AI Market Pull share cards, one per view.")
     parser.add_argument("--data", default="data.json")
-    parser.add_argument("--site", help="Directory with index.html. Cards and /s/<range>-<agg>/ stubs are written here.")
+    parser.add_argument("--site", help="Directory with index.html. Cards, stubs, and 404.html are written here.")
     parser.add_argument("--html", help="Root page to stamp. Defaults to <site>/index.html.")
     parser.add_argument("--origin", default=SITE)
+    parser.add_argument("--history-days", type=int, default=HISTORY_DAYS,
+                        help="Dated stubs for every trading day in this many calendar days, ending on the latest bar. 0 keeps only the undated latest stubs.")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -1465,7 +1831,7 @@ def main():
     site = Path(args.site)
     html_path = Path(args.html) if args.html else site / "index.html"
     data = json.loads(Path(args.data).read_text(encoding="utf-8"))
-    write_site(data, site, html_path, args.origin)
+    write_site(data, site, html_path, args.origin, history_days=args.history_days)
 
 
 if __name__ == "__main__":

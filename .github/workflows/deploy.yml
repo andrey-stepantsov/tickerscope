@@ -50,9 +50,13 @@ jobs:
           python3 render_card.py --self-test
           mkdir -p _site
           cp index.html data.json _site/
-          # One card and one /s/<range>-<agg>/ stub per horizon and aggregation.
-          # Root index.html is stamped with the default view, 1M combined.
+          # Latest /s/<range>-<agg>/ stubs, plus /s/<YYYY-MM-DD>/<range>-<agg>/
+          # for every trading day in the last 30 calendar days. Root index.html
+          # is stamped with the default view, 1M combined, latest bar.
           python3 render_card.py --data data.json --site _site
+          echo "---- pages artifact ----"
+          du -sh _site
+          find _site -type f | wc -l
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
