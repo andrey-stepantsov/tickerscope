@@ -1,9 +1,20 @@
 # Build-at-deploy: fetch fresh data, bake it into the published site,
-# deploy straight to GitHub Pages. data.json is NEVER committed to the repo.
+# deploy straight to GitHub Pages. data.json is NEVER committed.
+#
+# Dated share cards are frozen on the orphan branch `cards`. This workflow
+# renders a (date, range, agg) only when that stub is not on the branch yet,
+# commits the new files, and pushes refs/heads/cards. It does not force-push.
+# The Pages artifact is this checkout (the app and a fresh data.json) plus
+# the cards branch. prune-cards.yml is what drops PNGs older than 3 years,
+# and it is the only workflow that force-pushes — and only that branch.
 #
 # One-time setup: repo Settings -> Pages -> Build and deployment ->
 #   Source = "GitHub Actions"  (instead of "Deploy from a branch")
 # If you use this workflow, you do NOT also need refresh-data.yml.
+#
+# contents: write is required to push the cards branch. The repository
+# Actions setting has to be "Read and write permissions", or the push is
+# rejected. The script refuses every refspec except <sha>:refs/heads/cards.
 #
 # keepalive.yml is what keeps this schedule from being disabled after 60 days
 # without a commit. Changing the cron below also reactivates a workflow GitHub
@@ -20,19 +31,26 @@ on:
   workflow_dispatch: {}          # + manual "Run workflow" button
 
 permissions:
-  contents: read
+  contents: write                # push new frozen cards to the cards branch
   pages: write
   id-token: write
 
 concurrency:
+  # Shared with prune-cards.yml. cancel-in-progress stays false so a deploy
+  # cannot abort the weekly force-push, and a prune cannot abort a commit.
+  # A second deploy waits its turn instead of cancelling the one in progress.
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          # Default persist-credentials keeps the token on origin, which is
+          # what cards_archive.py uses to push. It never prints that URL.
       - uses: actions/setup-python@v5
         with:
           # "3.x" now resolves to Python 3.15, which Pillow 11.3.0 has no prebuilt
@@ -43,20 +61,20 @@ jobs:
         run: |
           python3 fetch_data.py --self-test
           python3 fetch_data.py          # writes data.json; a bad weekly pull exits non-zero
-          # Pillow draws the X/Open Graph card. The fetcher stays stdlib-only:
-          # a PNG needs a rasterizer, and Pillow is one wheel (libpng + FreeType)
-          # with no apt packages. Fonts are the OFL files under assets/fonts.
+          # Pillow draws the card. pngquant writes the palette PNG we store.
+          # Without pngquant, render_card.py quantizes with Pillow instead.
           python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pngquant
           python3 render_card.py --self-test
-          mkdir -p _site
-          cp index.html data.json _site/
-          # Latest /s/<range>-<agg>/ stubs, plus /s/<YYYY-MM-DD>/<range>-<agg>/
-          # for every trading day in the last 30 calendar days. Root index.html
-          # is stamped with the default view, 3M combined, latest bar.
-          python3 render_card.py --data data.json --site _site
-          echo "---- pages artifact ----"
-          du -sh _site
-          find _site -type f | wc -l
+          python3 cards_archive.py self-test
+          # Latest undated stubs, plus any (date, range, agg) in the last 30
+          # calendar days that the cards branch does not already have. The
+          # push is a fast-forward of refs/heads/cards. The first run creates
+          # the branch and seeds that window. _site is main's pages plus the
+          # branch. Root index.html is stamped with the default view, 3M
+          # combined, latest bar. The step fails above 900 MB, before upload.
+          python3 cards_archive.py publish --data data.json --site _site --push
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1150,9 +1150,13 @@ function loadData(attempt){
 }
 // ---- shareable URL + X ----
 const RANGES=["1M","3M","6M","1Y","3Y","10Y"];
-// Keep equal to HISTORY_DAYS in render_card.py. Cards exist for trading days
-// on or after this many calendar days before the latest bar.
-const CARD_HISTORY_DAYS=30;
+// Frozen cards are kept for this many calendar days. Matches RETENTION_DAYS
+// in render_card.py (three years, plus a day so a leap day is still inside).
+const CARD_RETENTION_DAYS=1096;
+// cards_archive.py stamps the earliest frozen trading day on the published
+// page. Empty in git. A share before this day, or older than the retention
+// window, unfurls the neutral card.
+const CARD_ARCHIVE_START="";
 const SCALE_FROM={indexed:"norm",norm:"norm",raw:"raw",log:"log"};
 // Combined is the default only for a bare URL. Older links omitted agg
 // because individual was the default, and those links always named some
@@ -1418,14 +1422,17 @@ function cardHistoryStart(){
   if(!anchor)return null;
   const end=parseWhen(anchor);
   if(isNaN(end))return null;
-  end.setDate(end.getDate()-(CARD_HISTORY_DAYS-1));
+  end.setDate(end.getDate()-(CARD_RETENTION_DAYS-1));
   const y=end.getFullYear(), m=end.getMonth()+1, d=end.getDate();
   return y+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0");
 }
 function shareCardIsFallback(){
   const day=shareDay();
+  if(!day)return false;
+  // Before the first frozen day there is no snapshot, only the neutral card.
+  if(CARD_ARCHIVE_START&&day<CARD_ARCHIVE_START)return true;
   const start=cardHistoryStart();
-  if(!day||!start)return false;
+  if(!start)return false;
   return day<start;
 }
 function shareUrl(){
@@ -1457,7 +1464,7 @@ function syncShare(W){
   if(note){
     const parts=[];
     if(!cardIsExact())parts.push("The preview card is the full indexed line chart for this horizon and date. The link still opens this view.");
-    if(shareCardIsFallback())parts.push("This date is older than the baked share cards. The link still opens the chart; the preview card has no numbers.");
+    if(shareCardIsFallback())parts.push("This date has no frozen share card. The link still opens the chart; the preview shows the name only.");
     note.hidden=!parts.length;
     note.textContent=parts.join(" ");
   }
