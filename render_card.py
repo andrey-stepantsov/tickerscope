@@ -56,7 +56,7 @@ SCALE = 3  # draw large, downsample for smooth lines and type
 
 RANGES = ("1M", "3M", "6M", "1Y", "3Y", "10Y")
 AGGS = ("combined", "individual")
-DEFAULT_RANGE = "1M"
+DEFAULT_RANGE = "3M"
 DEFAULT_AGG = "combined"
 # Dated stubs for every trading day in this many calendar days, ending on
 # the latest bar. The page's CARD_HISTORY_DAYS must stay equal to this.
@@ -1684,6 +1684,12 @@ def self_test():
     _expect("<h1>AI Market <em>Pull</em></h1>" in page, "page heading is not AI Market Pull")
     _expect('property="og:site_name" content="AI Market Pull"' in page, "og:site_name is not AI Market Pull")
     _expect("The Index Lab" not in page and "TICKERSCOPE" not in page and "· TickerScope" not in page, "old brand is still user-facing")
+    _expect('range:"3M"' in page, "default range is not 3M")
+    _expect('data-range="3M" class="on"' in page, "3M is not the selected horizon")
+    _expect('data-range="1M" class="on"' not in page, "1M is still the selected horizon")
+    _expect("og-3M-combined.png" in page, "root og image is not the 3M combined card")
+    _expect("og-1M-combined.png" not in page, "root og image is still the 1M card")
+    _expect('add("range", state.range);' in page, "horizon must stay in the query, including 3M")
     _expect('name="twitter:card" content="summary_large_image"' in page, "twitter card type missing on the page")
     _expect("function shareUrl()" in page, "share buttons should build a stub URL")
     _expect('path+"s/"+day+"/"+state.range+"-"+aggName+"/"' in page, "share URL is not /s/<date>/<range>-<agg>/")
@@ -1740,8 +1746,10 @@ def self_test():
         models, images = write_site(data, site, html_path, SITE, history_days=2)
         root = html_path.read_text(encoding="utf-8")
         default_url = images[(DEFAULT_RANGE, DEFAULT_AGG)]
-        _expect(default_url in root, "root card is not the 1M combined image")
-        _expect(html.escape(models[("1M", "combined")]["alt"], quote=True) in root, "root alt is not the 1M headline")
+        _expect(default_url in root, "root card is not the 3M combined image")
+        _expect("og-3M-combined-" in default_url, "default image is not 3M combined")
+        _expect(html.escape(models[("3M", "combined")]["alt"], quote=True) in root, "root alt is not the 3M headline")
+        _expect(images[("1M", "combined")] not in root, "root still points at the 1M combined image")
         _expect("example.test" not in root and "og.png\"" not in root, "root still points at the placeholder image")
         for range_key in RANGES:
             for agg in AGGS:

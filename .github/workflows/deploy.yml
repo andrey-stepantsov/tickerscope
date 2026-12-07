@@ -52,7 +52,7 @@ jobs:
           cp index.html data.json _site/
           # Latest /s/<range>-<agg>/ stubs, plus /s/<YYYY-MM-DD>/<range>-<agg>/
           # for every trading day in the last 30 calendar days. Root index.html
-          # is stamped with the default view, 1M combined, latest bar.
+          # is stamped with the default view, 3M combined, latest bar.
           python3 render_card.py --data data.json --site _site
           echo "---- pages artifact ----"
           du -sh _site

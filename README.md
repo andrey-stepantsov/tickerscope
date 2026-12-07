@@ -40,7 +40,7 @@ the page says why instead of printing a return. The individual chart still
 draws the listing from its first point and marks that point ("listed Nov
 19"). Weekly bars are stamped on Monday; a listing later that week still
 uses the daily session date. A page opened with no query string opens on
-lines, the combined index, and 1M.
+lines, the combined index, and 3M.
 1M, 3M, and 6M use daily bars. 1Y, 3Y, and 10Y use the weekly series. 10Y
 is the last 520 weekly bars.
 
@@ -79,13 +79,13 @@ slice. The slider under the chart runs from the earliest bar that still fills
 the selected horizon up to the latest bar, one trading day per step. Arrow
 keys, Home, End, and touch all move it. Latest puts it back on the newest bar.
 The horizon is always written, including
-1M. Aggregation is always written too, as `agg=combined` or `agg=individual`.
+3M. Aggregation is always written too, as `agg=combined` or `agg=individual`.
 Combined is the default now, and older links omitted `agg` to mean individual,
 so a missing `agg` can no longer mean "whatever the default is." A bare URL,
-with no query string, opens on lines, combined, and 1M. Once the chart loads,
-that address becomes `range=1M&agg=combined`. An older link that already names
-a view and leaves `agg` out still opens as individual. `range=1M` is that
-older default, and `range=3Y&chart=candles` is an older candlestick link; both
+with no query string, opens on lines, combined, and 3M. Once the chart loads,
+that address becomes `range=3M&agg=combined`. An older link that already names
+a view and leaves `agg` out still opens as individual. `range=1M` is the
+previous default horizon, and `range=3Y&chart=candles` is an older candlestick link; both
 stay individual, and the address bar gains `agg=individual` when the page
 rewrites them. A link that already says `agg=combined` or `agg=individual`
 follows that value. The long horizon is `range=10Y`. Older links with
@@ -138,7 +138,7 @@ python3 render_card.py --data data.json --site _site
 is `og-<end>-<range>-<agg>-<hash>.png`, and an identical image is stored
 once. The hash is of the file, so a new chart is a new URL and a cache
 cannot keep the previous one. The root page's tags are the default view,
-combined over 1M, latest bar. `_site/` is build output and is not committed.
+combined over 3M, latest bar. `_site/` is build output and is not committed.
 The dated pages are regenerated from `data.json` on each build. The repo
 does not keep them.
 
