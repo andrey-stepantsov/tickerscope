@@ -1,0 +1,60 @@
+# Drop frozen share-card PNGs older than 3 years and squash the cards branch
+# so the deleted images are not still reachable from its history.
+#
+# Stubs stay. A stub whose PNG was removed is rewritten to the neutral card
+# (og-neutral.png, which deploy publishes on every run). The rewrite is one
+# new commit with no parent, force-pushed to refs/heads/cards and nowhere else.
+#
+# Deploy uses the same concurrency group and also refuses to cancel an
+# in-progress run, so this force-push cannot land while a deploy is reading
+# or committing the branch.
+#
+# contents: write is required, and the cards branch must allow a force-push.
+# A repository ruleset that blocks every force-push fails this job until
+# `cards` is exempt. main is not a target.
+
+name: Prune frozen share cards
+
+on:
+  schedule:
+    # Sunday 16:17 UTC. Away from the weekday deploy (21:17 UTC) and from
+    # keepalive (15:17 UTC Monday and Thursday).
+    - cron: "17 16 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Pillow
+        run: python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+
+      - name: Rewrite the cards branch without PNGs older than 3 years
+        run: python3 cards_archive.py prune --push
+
+      # The branch is already rewritten. This measures the artifact the next
+      # deploy would upload (live shell + the branch + neutral stubs). A Yahoo
+      # failure fails the job after the prune, which is the signal that the
+      # 900 MB check did not run. It does not push.
+      - name: Measure the pages artifact
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pngquant
+          python3 fetch_data.py
+          python3 cards_archive.py measure --data data.json --site _site

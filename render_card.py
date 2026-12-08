@@ -10,10 +10,13 @@ window's image and headline, then sends people to the chart. Dated stubs
 live at /s/<YYYY-MM-DD>/<range>-<agg>/ and pass asof. The undated stubs stay
 at /s/<range>-<agg>/ and always show the latest bar.
 
-A request older than those 30 days has no file. 404.html, which GitHub
-Pages serves for a missing path, carries a neutral card with no figures and
-redirects to the chart with asof still set. Every number is computed from
-data.json at build time. Nothing is committed.
+The dated pages that deploy keeps are frozen on the orphan `cards` branch
+by cards_archive.py: a (date, range, agg) card is drawn once, then left
+alone. This script can still bake a local preview of that window into
+`_site/` without committing it. 404.html carries a neutral card with no
+figures for any path that has no stub. A date in the last 3 years with no
+frozen card gets a real stub from cards_archive.py instead, so that URL
+returns HTTP 200.
 
 The combined card is the page's combined chart: the equal-weight AI stack
 (solid gold) against the equal-weight S&P 500, Dow, and Nasdaq-100 (dashed),
@@ -26,11 +29,15 @@ horizon, not a single-stock leader. An as-of date ends the window on the
 last trading bar on or before that date, the same slice the page uses.
 
 The price fetcher stays stdlib-only. A PNG needs a rasterizer, and Pillow is
-the small option: one wheel with libpng and FreeType, no apt packages.
+the small option: one wheel with libpng and FreeType. When pngquant is on
+PATH the stored file is a palette PNG (quality 70–95). Otherwise Pillow
+quantizes to 256 colors. The card stays 1200×628 either way.
 
 Usage:
     python3 render_card.py --self-test
     python3 render_card.py --data data.json --site _site
+    python3 cards_archive.py self-test
+    python3 cards_archive.py publish --data data.json --site _site
 """
 import argparse
 import datetime
@@ -41,6 +48,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -58,9 +66,15 @@ RANGES = ("1M", "3M", "6M", "1Y", "3Y", "10Y")
 AGGS = ("combined", "individual")
 DEFAULT_RANGE = "3M"
 DEFAULT_AGG = "combined"
-# Dated stubs for every trading day in this many calendar days, ending on
-# the latest bar. The page's CARD_HISTORY_DAYS must stay equal to this.
+# Catch-up window for cards_archive.py. A deploy draws any (date, range, agg)
+# in this many calendar days that the cards branch does not already have.
+# The first run therefore seeds the trading days the 30-day build used to
+# publish. Cards already on the branch are not drawn again.
 HISTORY_DAYS = 30
+# How long a frozen PNG stays. The page's CARD_RETENTION_DAYS matches this.
+# 1096 days is three years plus a day, so a leap day does not age out early.
+# Prune compares calendar years as well, via cards_archive.retention_cutoff.
+RETENTION_DAYS = 1096
 RANGE_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12, "3Y": 36, "10Y": 120}
 DAILY_RANGES = {"1M", "3M", "6M"}
 
@@ -985,10 +999,90 @@ def draw_card(model):
     return im.resize((W, H), Image.Resampling.LANCZOS)
 
 
-def png_bytes(image):
+# pngquant's quality window. 70–95 keeps the type and the gold glow readable
+# and is what the deploy log's "before" (optimized truecolor) compares against.
+PNGQUANT_QUALITY = "70-95"
+
+_COMPRESS = {"raw": 0, "small": 0, "n": 0, "methods": {}}
+
+
+def reset_compress_stats():
+    _COMPRESS["raw"] = 0
+    _COMPRESS["small"] = 0
+    _COMPRESS["n"] = 0
+    _COMPRESS["methods"] = {}
+
+
+def note_compress(raw_n, small_n, method):
+    _COMPRESS["raw"] += raw_n
+    _COMPRESS["small"] += small_n
+    _COMPRESS["n"] += 1
+    _COMPRESS["methods"][method] = _COMPRESS["methods"].get(method, 0) + 1
+
+
+def compress_report():
+    n = _COMPRESS["n"]
+    if not n:
+        return "compress: no cards"
+    raw, small = _COMPRESS["raw"], _COMPRESS["small"]
+    methods = ", ".join(f"{name} {count}" for name, count in sorted(_COMPRESS["methods"].items()))
+    ratio = small / raw if raw else 1
+    return (
+        f"compress: {n} pngs {raw / 1e6:.2f} MB → {small / 1e6:.2f} MB "
+        f"({ratio:.0%} of optimized truecolor; {methods})"
+    )
+
+
+def _png_truecolor(image):
     buf = io.BytesIO()
     image.save(buf, "PNG", optimize=True)
     return buf.getvalue()
+
+
+def _png_palette(image):
+    """256-color fallback when pngquant is not installed. Same dither, still legible."""
+    quant = image.quantize(
+        colors=256,
+        method=Image.Quantize.FASTOCTREE,
+        dither=Image.Dither.FLOYDSTEINBERG,
+    )
+    buf = io.BytesIO()
+    quant.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _pngquant(raw):
+    exe = shutil.which("pngquant")
+    if not exe:
+        return None
+    proc = subprocess.run(
+        [exe, "--quality", PNGQUANT_QUALITY, "--speed", "3", "--force", "-"],
+        input=raw,
+        capture_output=True,
+    )
+    # 99 means the quality floor could not be met. Anything else non-zero is a failure.
+    if proc.returncode != 0 or not proc.stdout.startswith(b"\x89PNG"):
+        return None
+    return proc.stdout
+
+
+def compress_png(image):
+    """Return (truecolor_bytes, stored_bytes, method). Stored is never larger than truecolor."""
+    raw = _png_truecolor(image)
+    small = _pngquant(raw)
+    method = "pngquant"
+    if small is None:
+        small = _png_palette(image)
+        method = "pillow-octree-256"
+    if len(small) >= len(raw):
+        return raw, raw, "optimize"
+    return raw, small, method
+
+
+def png_bytes(image):
+    raw, small, method = compress_png(image)
+    note_compress(len(raw), len(small), method)
+    return small
 
 
 def stamp_html(html_text, title, description, alt, image_url):
@@ -1227,7 +1321,7 @@ def recent_trading_days(data, history_days):
     """Trading days in the last `history_days` calendar days, ending on the latest bar.
 
     The window is inclusive: the latest bar and the day `history_days - 1`
-    before it. The page uses the same count in CARD_HISTORY_DAYS.
+    before it. This is the seed and catch-up window, not the 3-year retention.
     """
     if not history_days or history_days <= 0:
         return []
@@ -1262,6 +1356,7 @@ def _write_stub(site, model, image_url, origin, asof=None):
 
 def write_site(data, site, html_path, origin, history_days=HISTORY_DAYS):
     t0 = time.perf_counter()
+    reset_compress_stats()
     origin = origin.rstrip("/")
     site = Path(site)
     site.mkdir(parents=True, exist_ok=True)
@@ -1344,6 +1439,7 @@ def write_site(data, site, html_path, origin, history_days=HISTORY_DAYS):
         f"{len(pngs)} pngs {png_total / 1e6:.2f} MB · "
         f"{len(stub_files)} stubs {stub_total / 1e6:.2f} MB"
     )
+    print(compress_report())
     return models, images
 
 
@@ -1697,7 +1793,10 @@ def self_test():
     _expect('key==="range"||key==="agg"' in page, "share URL must leave range and agg to the stub path")
     _expect('id="scrubber"' in page and 'id="scrubReset"' in page, "the as-of scrubber is missing")
     _expect('q.get("asof")' in page, "the page does not read asof")
-    _expect(f"const CARD_HISTORY_DAYS={HISTORY_DAYS}" in page, "page history window drifted from render_card.py")
+    _expect(f"const CARD_RETENTION_DAYS={RETENTION_DAYS}" in page, "page retention window drifted from render_card.py")
+    _expect('const CARD_ARCHIVE_START=""' in page, "archive start should be stamped at deploy, not committed")
+    _expect("CARD_HISTORY_DAYS" not in page, "page still tells shares that cards expire after 30 days")
+    _expect("no frozen share card" in page, "share note still describes the 30-day bake")
     legacy = re.search(r"const LEGACY_VIEW_KEYS=\[(.*?)\]", page)
     _expect(legacy and "asof" not in legacy.group(1), "asof must not turn a bare link into the legacy individual view")
 
@@ -1711,11 +1810,13 @@ def self_test():
 
     image = draw_card(one_m)
     _expect(image.size == (W, H), f"size {image.size}")
+    truecolor = _png_truecolor(image)
     blob = png_bytes(image)
     _expect(blob[:8] == b"\x89PNG\r\n\x1a\n", "output is not a PNG")
     width = int.from_bytes(blob[16:20], "big")
     height = int.from_bytes(blob[20:24], "big")
     _expect((width, height) == (W, H), f"PNG IHDR is {width}x{height}")
+    _expect(len(blob) < len(truecolor) * 0.6, f"card compression is weak: {len(truecolor)} → {len(blob)}")
     other = png_bytes(draw_card(one_m_ind))
     _expect(other != blob, "individual card matched the combined card")
 

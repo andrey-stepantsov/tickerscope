@@ -124,52 +124,110 @@ both cards. Individual draws each line, and a listing's first point is
 labeled. The headline on both is the page's pull line for that horizon, the
 two combined numbers and the spread, not a single stock. A subset or a hidden
 benchmark still shares that full card, and the link opens the subset. The
-note under the buttons says so. One card per horizon and aggregation, for the
-latest bar and for each trading day in the last 30 calendar days, is the set
-Pages can ship. A card per subset is not.
+note under the buttons says so when the link is not that full chart, and
+when the date has no frozen card. One card per horizon and aggregation, for
+the latest bar and for each trading day that has been frozen, is the set
+Pages ships. A card per subset is not.
 
 ```
 python3 render_card.py --self-test
+python3 cards_archive.py self-test   # several simulated deploys, then a prune
 python3 render_card.py --data data.json --site _site
+python3 cards_archive.py publish --data data.json --site _site
 ```
 
-`render_card.py` needs Pillow. `fetch_data.py` does not. Each card is a
-1200×628 PNG. The latest file is `og-<range>-<agg>-<hash>.png`. A dated card
-is `og-<end>-<range>-<agg>-<hash>.png`, and an identical image is stored
-once. The hash is of the file, so a new chart is a new URL and a cache
-cannot keep the previous one. The root page's tags are the default view,
-combined over 3M, latest bar. `_site/` is build output and is not committed.
-The dated pages are regenerated from `data.json` on each build. The repo
-does not keep them.
+`render_card.py` needs Pillow. `fetch_data.py` does not. `cards_archive.py`
+uses both. Each card is a 1200×628 PNG. The latest file is
+`og-<range>-<agg>-<hash>.png`. A dated card is
+`og-<date>-<range>-<agg>-<hash>.png`. The hash is of the stored file, so a
+new chart is a new URL. Deploy runs `pngquant` (quality 70–95) on each new
+PNG; without that binary, Pillow quantizes to 256 colors instead. The log
+prints the optimized truecolor size and the stored size. The root page's
+tags are the default view, combined over 3M, latest bar. `_site/` is build
+output and is not committed.
 
-CI writes a stub and a card for every trading day in the last 30 calendar
-days ending on the latest bar, for all six horizons and both aggregations.
+Dated cards are not rebuilt from `data.json` on later deploys. They are
+frozen on an orphan branch named `cards` (see Deploy). `publish` without
+`--push` only fills `_site`. It does not update the branch.
+
+CI freezes a stub and a card for every trading day in the last 30 calendar
+days that the branch does not already have, for all six horizons and both
+aggregations. That 30-day window is only the catch-up. The first deploy
+seeds it, which is the set the previous build used to publish and then
+throw away. After that, a run adds the new session and any session inside
+the window that a failed run missed. A file that is already on the branch
+is not drawn again, so the preview stays the chart from that session even
+if a close is revised later.
+
 The calendar is the daily sessions plus any weekly Monday in that span, so
 a 1Y share of a Monday the weekly series owns still has a file. The numbers
 are the page's numbers for that as-of date: the window ends on the last bar
-on or before it, with the same coverage rule. A dated URL older than those
-30 days has no file. GitHub Pages serves the build's `404.html`. Its tags
-point at a neutral card, the name and the tagline and no figures, and a
-script on that page still redirects to the chart with `asof` and the
-passthrough params. There is no meta refresh on that page, so a crawler
-does not follow one onto today's card.
+on or before it, with the same coverage rule. PNGs are kept for 3 years,
+both aggregations. The stub HTML is kept after that, because each file is a
+few kilobytes. When a PNG is deleted, its stub stays at the same URL, still
+HTTP 200, and its tags point at the neutral card.
+
+A session the published data can still name inside those 3 years, and that
+was never frozen, still gets a stub in the Pages artifact. Daily history
+covers about a year, and the weekly series covers the Mondays before that,
+so a weekday from two years ago that is not a Monday has no file. The stub
+uses the neutral card and no figures, so the URL returns 200 instead of
+falling through to `404.html`. The archive itself starts at the first seed,
+not in 2023. `404.html` remains for any other missing path. Its
+tags point at the same neutral card, and a script on that page still
+redirects to the chart with `asof` and the passthrough params. There is no
+meta refresh on that page, so a crawler does not follow one onto today's
+card. The neutral image itself is `og-neutral.png`, rewritten on each
+deploy, and is not stored on the cards branch.
 
 ## Deploy
 
-`.github/workflows/deploy.yml` fetches data, renders the share cards and
-stub pages (the twelve latest views, plus every trading day in the last 30
-calendar days), and deploys to GitHub Pages on pushes to `main`, on weekday
-cron (21:17 UTC), and from the Actions tab. Python stays on 3.13. The render
-step prints how many cards it drew, how large the PNGs are, and how many
-seconds it took.
+`.github/workflows/deploy.yml` fetches data, renders the twelve latest
+cards, freezes any new dated cards onto the `cards` branch, and deploys to
+GitHub Pages on pushes to `main`, on weekday cron (21:17 UTC), and from the
+Actions tab. Python stays on 3.13. The job log and the step summary record
+the PNG compression, the cards-branch size, and the artifact size.
+
+The `cards` branch is an orphan. It is not merged into `main`, and Pages is
+not built from it directly. Each deploy checks out `main`, then fetches
+`cards` and commits only the stubs and PNGs that were not there yet. The
+artifact is the app and `data.json` from that run, the twelve undated
+latest stubs, and the contents of `cards`. `data.json` is still never
+committed, on `main` or on `cards`.
+
+Both aggregations stay for 3 years. A card dated before the same calendar
+day three years earlier is deleted by
+`.github/workflows/prune-cards.yml`. That workflow runs Sunday at 16:17 UTC
+and from the Actions tab. It leaves the stubs in place and points them at
+the neutral card, then writes the branch back as a single commit with no
+parent and force-pushes `refs/heads/cards` only. `main` is not
+force-pushed. The deleted images are no longer in the branch history;
+GitHub drops the unreachable blobs on its own schedule. The job summary
+records the size and the file counts. The run fails if the cards branch or
+the assembled Pages artifact is over 900 MB. Deploy checks the same cap
+before it uploads the artifact.
+
+Deploy and the prune workflow share the `pages` concurrency group, and
+neither cancels the other. A new deploy waits instead of aborting a
+force-push, and a prune waits instead of reading the branch mid-commit.
+
+The deploy token needs `contents: write` to push `cards`, plus the existing
+`pages: write` and `id-token: write`. The repository Actions setting has to
+be "Read and write permissions", the same requirement keepalive already
+documents. The `cards` branch has to allow a force-push; a ruleset that
+blocks every force-push will fail the weekly job until `cards` is exempt.
+The first successful deploy creates the branch. Until that run, there is
+nothing to prune.
 
 GitHub turns scheduled workflows off in a public repo after 60 days without a
 commit. The cron running does not count, and a workflow that is already
-disabled does not run, so it cannot turn itself back on.
-`.github/workflows/keepalive.yml` covers that: it re-enables the deploy
-workflow when the state is `disabled_inactivity`, and if `main` has been quiet
-for 40 days it pushes one empty commit so the 60-day clock resets. See the
-comments in that file for the token permissions this needs.
+disabled does not run, so it cannot turn itself back on. A commit on
+`cards` counts as repository activity. `.github/workflows/keepalive.yml`
+still covers a quiet stretch: it re-enables the deploy workflow when the
+state is `disabled_inactivity`, and if `main` has been quiet for 40 days it
+pushes one empty commit so the 60-day clock resets. See the comments in
+that file for the token permissions this needs. The keepalive workflow
+itself is unchanged.
 
 If the Actions tab still shows "Build & deploy site" as disabled after this is
 merged, enable that workflow once and run it. A bad Yahoo response fails the
