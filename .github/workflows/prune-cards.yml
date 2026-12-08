@@ -5,9 +5,9 @@
 # (og-neutral.png, which deploy publishes on every run). The rewrite is one
 # new commit with no parent, force-pushed to refs/heads/cards and nowhere else.
 #
-# Deploy uses the same concurrency group and also refuses to cancel an
-# in-progress run, so this force-push cannot land while a deploy is reading
-# or committing the branch.
+# Deploy and the manual backfill use the same concurrency group and also
+# refuse to cancel an in-progress run, so this force-push cannot land while
+# either is reading or committing the branch.
 #
 # contents: write is required, and the cards branch must allow a force-push.
 # A repository ruleset that blocks every force-push fails this job until

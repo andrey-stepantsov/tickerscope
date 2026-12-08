@@ -23,6 +23,10 @@ Usage:
     python3 cards_archive.py publish --data data.json --site _site --push
     python3 cards_archive.py prune --push
     python3 cards_archive.py measure --data data.json --site _site
+
+backfill_cards.py fills dates older than the deploy seed. It draws with
+render_missing, compresses with the same pngquant settings, and pushes one
+commit to this same branch.
 """
 import argparse
 import datetime
@@ -34,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import render_card as rc
@@ -256,12 +261,34 @@ def delete_unreferenced_pngs(root):
     return removed
 
 
-def render_missing(data, dest, origin, days):
-    """Draw slots that have no stub yet. An existing stub is left byte-for-byte."""
+class CardsCapError(Exception):
+    """Raised before a write that would pass the byte cap.
+
+    Cards already written in this call stay on disk. The one that would have
+    crossed the cap is not written.
+    """
+
+    def __init__(self, message, made, day, range_key, agg, projected):
+        super().__init__(message)
+        self.made = made
+        self.day = day
+        self.range_key = range_key
+        self.agg = agg
+        self.projected = projected
+
+
+def render_missing(data, dest, origin, days, *, limit_bytes=None):
+    """Draw slots that have no stub yet. An existing stub is left byte-for-byte.
+
+    `limit_bytes` stops the run before the tree would pass that size. The
+    card that would cross it is not written.
+    """
     dest = Path(dest)
     delete_unreferenced_pngs(dest)
     made = []
     origin = origin.rstrip("/")
+    used = dir_stats(dest)["bytes"]
+    started = time.perf_counter()
     for day in days:
         for range_key in rc.RANGES:
             for agg in rc.AGGS:
@@ -273,10 +300,29 @@ def render_missing(data, dest, origin, days):
                 if image.size != (rc.W, rc.H):
                     sys.exit(f"{day} {range_key} {agg} card is {image.size}, expected {(rc.W, rc.H)}")
                 raw, small, method = rc.compress_png(image)
-                rc.note_compress(len(raw), len(small), method)
                 name = archived_png_name(day, range_key, agg, small)
+                page = rc.stub_html(model, f"{origin}/{name}", origin, asof=day)
+                stub_n = len(page.encode("utf-8"))
+                projected = used + len(small) + stub_n
+                if limit_bytes is not None and projected > limit_bytes:
+                    raise CardsCapError(
+                        (
+                            f"stopping before {day} {range_key} {agg}: "
+                            f"writing it would make the cards branch {projected / 1e6:.2f} MB, "
+                            f"over the {limit_bytes / 1e6:.0f} MB limit. "
+                            f"{len(made)} cards drawn in this run stay under the cap; "
+                            f"this slot was not written."
+                        ),
+                        list(made),
+                        day,
+                        range_key,
+                        agg,
+                        projected,
+                    )
+                rc.note_compress(len(raw), len(small), method)
                 (dest / name).write_bytes(small)
                 rc._write_stub(dest, model, f"{origin}/{name}", origin, asof=day)
+                used = projected
                 made.append({
                     "day": day,
                     "range": range_key,
@@ -287,6 +333,12 @@ def render_missing(data, dest, origin, days):
                     "file": name,
                 })
                 print(f"freeze {day} {range_key} {agg}: {model['headline']}")
+                if len(made) % 120 == 0:
+                    elapsed = time.perf_counter() - started
+                    print(
+                        f"progress: {len(made)} new cards in {elapsed:.0f}s, "
+                        f"tree {used / 1e6:.1f} MB"
+                    )
     delete_unreferenced_pngs(dest)
     return made
 
