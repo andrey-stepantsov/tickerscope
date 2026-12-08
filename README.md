@@ -132,6 +132,7 @@ Pages ships. A card per subset is not.
 ```
 python3 render_card.py --self-test
 python3 cards_archive.py self-test   # several simulated deploys, then a prune
+python3 backfill_cards.py self-test  # a short history fill, then a no-op rerun
 python3 render_card.py --data data.json --site _site
 python3 cards_archive.py publish --data data.json --site _site
 ```
@@ -168,12 +169,15 @@ few kilobytes. When a PNG is deleted, its stub stays at the same URL, still
 HTTP 200, and its tags point at the neutral card.
 
 A session the published data can still name inside those 3 years, and that
-was never frozen, still gets a stub in the Pages artifact. Daily history
-covers about a year, and the weekly series covers the Mondays before that,
-so a weekday from two years ago that is not a Monday has no file. The stub
-uses the neutral card and no figures, so the URL returns 200 instead of
-falling through to `404.html`. The archive itself starts at the first seed,
-not in 2023. `404.html` remains for any other missing path. Its
+was never frozen, still gets a stub in the Pages artifact. The stub uses
+the neutral card and no figures, so the URL returns 200 instead of
+falling through to `404.html`. Daily history covers about a year, and the
+weekly series covers the Mondays before that. A weekday older than the
+daily year is not in `data.json`, so it is not in that set: the URL is
+`404.html` until the backfill writes a real stub for it. The archive
+starts at the earliest frozen card. Before the backfill that is the first
+seed; after a full run it is the start of the three-year window. `404.html`
+remains for any other missing path. Its
 tags point at the same neutral card, and a script on that page still
 redirects to the chart with `asof` and the passthrough params. There is no
 meta refresh on that page, so a crawler does not follow one onto today's
@@ -207,9 +211,10 @@ records the size and the file counts. The run fails if the cards branch or
 the assembled Pages artifact is over 900 MB. Deploy checks the same cap
 before it uploads the artifact.
 
-Deploy and the prune workflow share the `pages` concurrency group, and
-neither cancels the other. A new deploy waits instead of aborting a
-force-push, and a prune waits instead of reading the branch mid-commit.
+Deploy, the prune workflow, and the manual backfill share the `pages`
+concurrency group, and none of them cancels the others. A new deploy waits
+instead of aborting a force-push or a backfill, and a prune waits instead
+of reading the branch mid-commit.
 
 The deploy token needs `contents: write` to push `cards`, plus the existing
 `pages: write` and `id-token: write`. The repository Actions setting has to
@@ -233,3 +238,70 @@ If the Actions tab still shows "Build & deploy site" as disabled after this is
 merged, enable that workflow once and run it. A bad Yahoo response fails the
 weekly build instead of publishing a broken `data.json`. If only the daily
 pull fails, the site keeps the weekly series for every horizon.
+
+## Backfill older share cards
+
+`.github/workflows/backfill.yml` is manual. It does not run on a schedule
+and it does not run on push. After this file is on `main`, open the
+Actions tab, choose "Backfill frozen share cards", and use "Run workflow".
+Leave the inputs on `auto`, or set either one to a `YYYY-MM-DD` date.
+
+- `start_date` defaults to today (UTC) minus 3 years, the same cutoff the
+  weekly prune uses. A leap day lands on 28 February.
+- `end_date` defaults to the earliest date already seeded: the start of the
+  run of frozen cards that reaches the latest one. That is the deploy's
+  catch-up window until a backfill connects to it. Slots that already have
+  a stub are skipped, so a second run with the same dates draws nothing.
+
+The job fetches its own history from the Yahoo v8 chart API, the same
+source as `fetch_data.py`. `data.json` only carries about a year of daily
+bars, and weekly bars before that are Mondays, which is why a weekday from
+two years ago used to 404. The backfill asks for daily bars across the
+three-year window (plus the six months a 6M card needs before the first
+day) and weekly bars from 1990, for NVDA, AMD, MU, TSM, AVGO, GOOGL, ANT,
+`^GSPC`, `^DJI`, and `^NDX`. It then draws every date on the page's calendar in that range — a daily
+session, or a weekly Monday the long chart can land on — for all six
+horizons and both aggregations, and only where the `cards` branch has no
+stub yet. A weekday older than the year in `data.json` is in this daily
+history, so its stub is a real card instead of `404.html`.
+
+Anthropic is handled by the page's short-history rule. ANT first traded on
+19 November 2026, so a card for an earlier day leaves it out of the average
+and says when it listed. The combined count is the names that already have
+a close at the start of that window.
+
+Each new PNG goes through pngquant at quality 70–95, same as deploy.
+Without that binary, Pillow quantizes to 256 colors. The new files land in
+one commit on `refs/heads/cards`, a fast-forward, not a force-push. `main`
+is not updated. The weekly prune can still fold the branch into a single
+parentless commit later. The run stops before the branch would pass 900 MB:
+the card that would cross the cap is not written, the cards that fit are
+committed, and the job fails so the stop is visible. A later run continues
+from the stubs already there.
+
+The log and the step summary record the card count, the planning estimate
+for a full window (about 9,000 cards, 35 minutes, and 540 MB), the measured
+runtime, and the final size of the `cards` branch.
+
+Backfilled cards are drawn from current data and the current card code.
+They are the chart the page would draw today for that as-of date, not a
+picture taken on that day. A close Yahoo revises later, or a change to the
+card, is what a backfill run records. A stub that is already on the branch
+is not opened for drawing, including one the weekly prune has already
+pointed at the neutral card.
+
+The commit does not publish the site. Run "Build & deploy site" afterward,
+or wait for the next weekday deploy, so Pages picks up the new stubs. Until
+that deploy, a date older than the daily year still has no file on the live
+site. The next deploy copies the branch into the artifact, including a
+Wednesday from two years ago, and stamps the archive start at the earliest
+frozen day. That URL is then the frozen card instead of `404.html`.
+
+The workflow needs `contents: write`, and the repository Actions setting
+has to be "Read and write permissions", the same requirement as deploy and
+keepalive. It shares the `pages` concurrency group, so it waits for a
+deploy or a prune instead of committing the branch at the same time. Yahoo
+can rate-limit a burst of chart calls; the fetch retries each symbol a few
+times and then fails the job without pushing a partial history. The first
+deploy has to have created `cards` before a backfill that expects a seed.
+With an empty branch, `auto` for the end date means today.

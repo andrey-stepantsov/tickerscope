@@ -36,9 +36,10 @@ permissions:
   id-token: write
 
 concurrency:
-  # Shared with prune-cards.yml. cancel-in-progress stays false so a deploy
-  # cannot abort the weekly force-push, and a prune cannot abort a commit.
-  # A second deploy waits its turn instead of cancelling the one in progress.
+  # Shared with prune-cards.yml and backfill.yml. cancel-in-progress stays
+  # false so a deploy cannot abort the weekly force-push or a backfill
+  # commit, and neither of those can abort a deploy. A second deploy waits
+  # its turn instead of cancelling the one in progress.
   group: pages
   cancel-in-progress: false
 

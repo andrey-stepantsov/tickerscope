@@ -1,0 +1,77 @@
+# One-time fill of frozen share cards for trading days the deploy seed does
+# not cover. data.json only has about a year of daily bars (weekly Mondays
+# before that), so a weekday from two years ago has no file and Pages serves
+# 404.html. This job fetches ~3 years of daily bars itself and writes the
+# missing dated cards onto the orphan branch `cards`.
+#
+# Manual only. Run it from the Actions tab after it is on main:
+#   Actions -> Backfill frozen share cards -> Run workflow.
+# start_date empty/auto = today UTC minus 3 years.
+# end_date empty/auto = the earliest date already seeded (the frozen run
+# that reaches the latest card). A stub that already exists is not redrawn.
+#
+# One fast-forward commit to refs/heads/cards. Not a force-push, and main
+# is not a target. prune-cards.yml can still squash that branch later.
+# The run stops before the branch would pass 900 MB, commits the cards that
+# fit, and fails so the stop is visible.
+#
+# Deploy and prune share this concurrency group and also refuse to cancel
+# an in-progress run. contents: write is required, and the repository
+# Actions permission has to be "Read and write".
+#
+# Backfilled cards are drawn from current Yahoo data and the current card
+# code. They are not a snapshot taken on the historical day.
+
+name: Backfill frozen share cards
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "First day to freeze, YYYY-MM-DD. auto = today minus 3 years (UTC)."
+        required: false
+        default: "auto"
+        type: string
+      end_date:
+        description: "Last day to freeze, YYYY-MM-DD. auto = earliest date already seeded on cards."
+        required: false
+        default: "auto"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          # Default persist-credentials keeps the token on origin, which is
+          # what cards_archive.py uses to push. It never prints that URL.
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Backfill missing dated cards
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+        run: |
+          python3 -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pngquant
+          python3 backfill_cards.py self-test
+          # Draws only stubs the cards branch does not already have.
+          # A full window is about 9,000 cards, 35 minutes, and 540 MB.
+          # The step fails before the branch would pass 900 MB.
+          python3 backfill_cards.py backfill --push \
+            --start "$START_DATE" \
+            --end "$END_DATE"
