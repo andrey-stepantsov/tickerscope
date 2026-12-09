@@ -779,6 +779,17 @@ def simulate():
         bare = root / "origin.git"
         runner = root / "runner"
         run(["git", "init", "--bare", "-q", "-b", "main", str(bare)])
+        # Git 2.56 receive-pack ends every push with
+        # `git maintenance run --auto --detach`. Unscheduled maintenance
+        # defaults to a geometric repack: unreachable objects younger than
+        # two weeks go into a cruft pack, and core.multiPackIndex writes a
+        # multi-pack index. That repack does not take the gc.pid lock, and
+        # --detach returns before it finishes, so it can write the cruft
+        # pack after the `gc --prune=now` below and put this blob back.
+        # The blob is already unreachable by then; this only stops the
+        # background repack from racing the assertion.
+        run(["git", "-C", str(bare), "config", "maintenance.auto", "false"])
+        run(["git", "-C", str(bare), "config", "gc.auto", "0"])
         run(["git", "init", "-q", "-b", "main", str(runner)])
         run(["git", "-C", str(runner), "remote", "add", "origin", str(bare)])
         shutil.copy(Path(__file__).resolve().parent / "index.html", runner / "index.html")
@@ -867,6 +878,15 @@ def simulate():
         _expect(old_blob not in reachable, "the pruned png blob is still reachable from a branch")
         _expect("s/2020-01-02/1M-combined/index.html" in reachable, "the stub was deleted with its card")
         _expect(any(name in reachable for name in frozen), "a kept png disappeared from the rewritten branch")
+        # `rev-list --all` ignores reflogs. Drop them before gc so this
+        # checks that the blob is actually removable, not just absent from
+        # a branch tip. Bare repos do not write reflogs unless
+        # core.logAllRefUpdates is set; expiring them keeps the check
+        # honest if that changes.
+        run([
+            "git", "-C", str(bare), "reflog", "expire",
+            "--expire=now", "--expire-unreachable=now", "--all",
+        ])
         run(["git", "-C", str(bare), "gc", "--prune=now", "--quiet"])
         gone = subprocess.run(
             ["git", "-C", str(bare), "cat-file", "-e", old_blob],
