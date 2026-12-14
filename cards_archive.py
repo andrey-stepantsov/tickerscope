@@ -31,6 +31,7 @@ commit to this same branch.
 import argparse
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -69,14 +70,23 @@ ARCHIVE_START_RE = re.compile(r'const CARD_ARCHIVE_START="(?:\d{4}-\d{2}-\d{2})?
 
 
 def _redact(text):
-    """Drop credentials if a failed git command echoes its remote URL."""
-    return re.sub(r"https://[^/\s@]+@", "https://", text or "")
+    """Drop credentials if a failed git command echoes its remote URL or auth header."""
+    text = re.sub(r"https://[^/\s@]+@", "https://", text or "")
+    return re.sub(r"(?i)(authorization:\s*basic\s+)\S+", r"\1***", text)
+
+
+def _git_env():
+    env = os.environ.copy()
+    # Never block on a username prompt. A push with no credentials should
+    # fail instead of waiting.
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
 
 
 def run(cmd, cwd=None):
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=_git_env())
     if proc.returncode != 0:
-        shown = " ".join(cmd)
+        shown = _redact(" ".join(cmd))
         sys.exit(
             f"command failed ({proc.returncode}): {shown}\n"
             f"{_redact(proc.stdout)}{_redact(proc.stderr)}"
@@ -132,10 +142,11 @@ def fetch_cards(repo):
         ["git", "-C", str(repo), "fetch", "origin", f"+{CARDS_REF}:refs/remotes/origin/{CARDS_BRANCH}"],
         capture_output=True,
         text=True,
+        env=_git_env(),
     )
     if proc.returncode == 0:
         return True
-    err = (proc.stderr or "") + (proc.stdout or "")
+    err = _redact((proc.stderr or "") + (proc.stdout or ""))
     if "couldn't find remote ref" in err or "Could not find remote ref" in err:
         print("cards branch does not exist yet; this run seeds it")
         return False
@@ -550,6 +561,73 @@ def prune_message(stats):
     )
 
 
+# Local config the prune repository does not inherit. actions/checkout
+# stores the workflow token as http.<url>.extraheader on the job checkout.
+# url.*.insteadOf is what the self-test uses to aim an https origin at a
+# local bare repo; a worktree push already sees both.
+_ORIGIN_AUTH_PATTERNS = (
+    r"^http\..*\.extraheader$",
+    r"^url\..*\.insteadof$",
+)
+
+
+def _local_config(repo, pattern):
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "config", "--local", "--get-regexp", pattern],
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+    )
+    if proc.returncode == 1 and not (proc.stdout or "").strip():
+        return []
+    if proc.returncode != 0:
+        sys.exit(
+            f"command failed ({proc.returncode}): git config --local --get-regexp\n"
+            f"{_redact(proc.stderr)}"
+        )
+    rows = []
+    for line in proc.stdout.splitlines():
+        if not line.strip():
+            continue
+        key, sep, value = line.partition(" ")
+        if not sep or not key or value == "":
+            sys.exit("unexpected git config line while reading origin auth")
+        rows.append((key, value))
+    return rows
+
+
+def _origin_url(repo):
+    """The configured origin URL, without an insteadOf rewrite.
+
+    `git remote get-url` applies url.*.insteadOf. The prune repository
+    has to receive the URL as configured, and the rewrite rule separately,
+    or a push from it does not behave like a push from the checkout.
+    """
+    return run(
+        ["git", "-C", str(repo), "config", "--local", "--get", "remote.origin.url"]
+    ).stdout.strip()
+
+
+def _copy_origin_auth(src, dest):
+    """Copy the checkout's local http auth onto a repository made with git init.
+
+    Deploy and backfill push from a worktree of the job checkout, so they
+    send the token actions/checkout stored as http.<url>.extraheader.
+    The prune commit is built in a new repository. The origin URL does
+    not include that header, and without this copy the push asks for a
+    username. The header value is never printed.
+    """
+    for pattern in _ORIGIN_AUTH_PATTERNS:
+        rows = _local_config(src, pattern)
+        for key, value in rows:
+            run(["git", "-C", str(dest), "config", "--local", "--add", "--", key, value])
+        copied = _local_config(dest, pattern)
+        if [key for key, _ in copied] != [key for key, _ in rows]:
+            sys.exit("origin auth was not copied onto the prune repository")
+        if [value for _, value in copied] != [value for _, value in rows]:
+            sys.exit("origin auth was not copied onto the prune repository (values differ)")
+
+
 def publish_orphan(repo, tree, message, *, push):
     """One parentless commit containing `tree`, force-pushed only to cards."""
     staging = Path(tempfile.mkdtemp(prefix="cards-orphan-"))
@@ -577,8 +655,10 @@ def publish_orphan(repo, tree, message, *, push):
         if parent.returncode == 0:
             sys.exit("prune commit has a parent; old blobs would stay reachable")
         if push:
-            remote = run(["git", "-C", str(repo), "remote", "get-url", "origin"]).stdout.strip()
+            remote = _origin_url(repo)
             run(["git", "-C", str(staging), "remote", "add", "origin", remote])
+            # The URL has no token. The header lives on `repo` only.
+            _copy_origin_auth(repo, staging)
             push_cards(staging, sha, force=True)
         else:
             print(f"not force-pushing {sha}; pass --push to rewrite {CARDS_REF}")
@@ -697,6 +777,111 @@ def _expect(condition, message):
         sys.exit(message)
 
 
+# Self-test only. The base64 blob is "cards-prune-push". Not a credential.
+# The self-test fails if that blob shows up in the log.
+_TEST_ORIGIN = "https://127.0.0.1:9/cards-self-test/tickerscope.git"
+_TEST_AUTH_HEADER = "AUTHORIZATION: basic Y2FyZHMtcHJ1bmUtcHVzaA=="
+
+
+def _checked_call(fn):
+    """Run fn, then fail if the fake auth header was written to the log."""
+    out = io.StringIO()
+    err = io.StringIO()
+    old_out, old_err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = out, err
+    try:
+        return fn()
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
+        text = out.getvalue() + err.getvalue()
+        marker = _TEST_AUTH_HEADER.split()[-1]
+        if marker in text:
+            sys.exit("self-test printed the auth header")
+        sys.stdout.write(out.getvalue())
+        sys.stderr.write(err.getvalue())
+
+
+def _auth_marker_absent(text):
+    _expect(_TEST_AUTH_HEADER.split()[-1] not in text, "self-test printed the auth header")
+
+
+def _origin_auth_roundtrip():
+    """A fresh repo can push only after it receives the checkout's local auth.
+
+    The origin URL matches actions/checkout: https, no userinfo. The token
+    is an http.extraheader. url.insteadOf sends that https URL to a local
+    bare repo so the push never leaves the machine. maintenance.auto stays
+    off there, same as the prune simulation.
+    """
+    root = Path(tempfile.mkdtemp(prefix="cards-auth-"))
+    try:
+        bare = root / "origin.git"
+        src = root / "src"
+        dest = root / "dest"
+        run(["git", "init", "--bare", "-q", "-b", "main", str(bare)])
+        run(["git", "-C", str(bare), "config", "maintenance.auto", "false"])
+        run(["git", "-C", str(bare), "config", "gc.auto", "0"])
+        run(["git", "init", "-q", "-b", "main", str(src)])
+        run(["git", "-C", str(src), "remote", "add", "origin", _TEST_ORIGIN])
+        run(["git", "-C", str(src), "config", "--local", f"url.{bare.resolve()}.insteadOf", _TEST_ORIGIN])
+        run([
+            "git", "-C", str(src), "config", "--local",
+            "http.https://github.com/.extraheader", _TEST_AUTH_HEADER,
+        ])
+
+        plain = root / "plain"
+        empty = root / "empty"
+        run(["git", "init", "-q", "-b", "main", str(plain)])
+        run(["git", "init", "-q", "-b", "main", str(empty)])
+        _copy_origin_auth(plain, empty)
+        _expect(
+            _local_config(empty, _ORIGIN_AUTH_PATTERNS[0]) == [],
+            "copied an extraheader that was not configured",
+        )
+
+        run(["git", "init", "-q", "-b", CARDS_BRANCH, str(dest)])
+        remote = _origin_url(src)
+        _expect(remote == _TEST_ORIGIN, "origin URL drifted")
+        _expect("@" not in remote, "origin URL contains credentials")
+        run(["git", "-C", str(dest), "remote", "add", "origin", remote])
+        _copy_origin_auth(src, dest)
+        got = run([
+            "git", "-C", str(dest), "config", "--local", "--get",
+            "http.https://github.com/.extraheader",
+        ]).stdout.strip()
+        _expect(got == _TEST_AUTH_HEADER, "extraheader was not copied to the prune repository")
+        rewritten = run(["git", "-C", str(dest), "remote", "get-url", "origin"]).stdout.strip()
+        _expect(rewritten == str(bare.resolve()), "copied insteadOf did not rewrite origin")
+        (dest / "README.md").write_text("auth\n", encoding="utf-8")
+        run(["git", "-C", str(dest), "add", "README.md"])
+        run(["git", "-C", str(dest), *git_identity(), "commit", "-m", "auth push"])
+        sha = run(["git", "-C", str(dest), "rev-parse", "HEAD"]).stdout.strip()
+        push_cards(dest, sha, force=True)
+        _expect(_rev(bare, CARDS_REF) == sha, "temp clone push did not update cards")
+
+        naked = root / "naked"
+        run(["git", "init", "-q", "-b", CARDS_BRANCH, str(naked)])
+        run(["git", "-C", str(naked), "remote", "add", "origin", remote])
+        run(["git", "-C", str(naked), "config", "--local", "http.connectTimeout", "3"])
+        (naked / "README.md").write_text("naked\n", encoding="utf-8")
+        run(["git", "-C", str(naked), "add", "README.md"])
+        run(["git", "-C", str(naked), *git_identity(), "commit", "-m", "naked push"])
+        naked_sha = run(["git", "-C", str(naked), "rev-parse", "HEAD"]).stdout.strip()
+        failed = False
+        try:
+            # Not push_cards: that prints the refspec before it knows the
+            # push was refused, which reads as a successful push in the log.
+            run(["git", "-C", str(naked), "push", "--force", "origin", cards_refspec(naked_sha)])
+        except SystemExit as exc:
+            failed = True
+            message = exc.code if isinstance(exc.code, str) else str(exc)
+            _auth_marker_absent(message)
+        _expect(failed, "a temp repository pushed without the copied auth config")
+        print("temp clone without copied auth was refused")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _unit_tests():
     _expect(retention_cutoff(datetime.date(2026, 12, 7)) == datetime.date(2023, 12, 7), "cutoff drifted")
     _expect(retention_cutoff(datetime.date(2024, 2, 29)) == datetime.date(2021, 2, 28), "leap day cutoff")
@@ -722,6 +907,18 @@ def _unit_tests():
     _expect(not ALLOWED.match("og-neutral.png"), "the neutral card is regenerated, not frozen")
     _expect(not ALLOWED.match("s/1M-combined/index.html"), "an undated stub would be frozen")
     _expect(not ALLOWED.match("s/2026-12-04/1M-combined/extra.html"), "extra stub file")
+    redacted = _redact(
+        "fatal: AUTHORIZATION: basic Y2FyZHMtcHJ1bmUtcHVzaA==\n"
+        "https://x-access-token:not-a-token@github.com/andrey-stepantsov/tickerscope\n"
+    )
+    _auth_marker_absent(redacted)
+    _expect("not-a-token" not in redacted, "url userinfo leaked through redact")
+    _expect("AUTHORIZATION: basic ***" in redacted, "redact dropped the header marker")
+    _expect(
+        "https://github.com/andrey-stepantsov/tickerscope" in redacted,
+        "redact dropped the host",
+    )
+    _origin_auth_roundtrip()
     page = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
     stamped = stamp_archive_start(page, "2026-11-09")
     _expect('const CARD_ARCHIVE_START="2026-11-09";' in stamped, "archive start was not stamped")
@@ -772,7 +969,15 @@ def _png_bytes_by_day(root, day):
 
 
 def simulate():
-    """Three publishes and a prune, against a local bare remote. Nothing leaves the machine."""
+    """Three publishes and a prune, against a local bare remote. Nothing leaves the machine.
+
+    The runner's origin is an https URL with no credentials in it, the same
+    shape actions/checkout writes. A local url.insteadOf rewrites that URL
+    to the bare repo, and a fake http.extraheader stands in for the workflow
+    token. Both are local config on the runner. The prune push is made from
+    a new repository, so it reaches the bare repo only when those keys are
+    copied across. maintenance.auto stays off on the bare repo.
+    """
     root = Path(tempfile.mkdtemp(prefix="cards-sim-"))
     print(f"simulate: {root}")
     try:
@@ -791,7 +996,12 @@ def simulate():
         run(["git", "-C", str(bare), "config", "maintenance.auto", "false"])
         run(["git", "-C", str(bare), "config", "gc.auto", "0"])
         run(["git", "init", "-q", "-b", "main", str(runner)])
-        run(["git", "-C", str(runner), "remote", "add", "origin", str(bare)])
+        run(["git", "-C", str(runner), "remote", "add", "origin", _TEST_ORIGIN])
+        run(["git", "-C", str(runner), "config", "--local", f"url.{bare.resolve()}.insteadOf", _TEST_ORIGIN])
+        run([
+            "git", "-C", str(runner), "config", "--local",
+            "http.https://github.com/.extraheader", _TEST_AUTH_HEADER,
+        ])
         shutil.copy(Path(__file__).resolve().parent / "index.html", runner / "index.html")
         (runner / "README.md").write_text("main\n", encoding="utf-8")
         run(["git", "-C", str(runner), "add", "index.html", "README.md"])
@@ -859,6 +1069,13 @@ def simulate():
         parents_before = run(["git", "-C", str(bare), "rev-list", "--count", CARDS_BRANCH]).stdout.strip()
         _expect(int(parents_before) >= 3, "expected the seed, the new day, and the injected card")
 
+        # Origin is still the https URL. The token is only in the runner's
+        # local http.extraheader, and url.insteadOf points that URL at the
+        # bare repo. prune force-pushes from a new repository, so this
+        # reaches `bare` only if that config is copied.
+        origin_url = _origin_url(runner)
+        _expect(origin_url == _TEST_ORIGIN, "prune self-test origin lost the https URL")
+        _expect("@" not in origin_url, "prune self-test origin contains credentials")
         pruned = prune(runner, rc.SITE, push=True, today=datetime.date(2026, 12, 7))
         _expect(pruned["prune"]["cutoff"] == "2023-12-07", pruned["prune"])
         _expect(pruned["prune"]["removed"] >= 1, "the 2020 png was not deleted")
@@ -968,8 +1185,8 @@ def simulate():
 
 
 def self_test():
-    _unit_tests()
-    simulate()
+    _checked_call(_unit_tests)
+    _checked_call(simulate)
     print("self-test ok")
 
 
