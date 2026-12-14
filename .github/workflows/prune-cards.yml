@@ -37,6 +37,11 @@ jobs:
         with:
           ref: main
           fetch-depth: 1
+          # Default persist-credentials stores the workflow token in this
+          # checkout's local git config (http.extraheader), not in the
+          # remote URL. The prune commit is built in a new repository, and
+          # cards_archive.py copies that header onto it before the
+          # force-push. It never prints the header or the remote URL.
 
       - uses: actions/setup-python@v5
         with:

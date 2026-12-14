@@ -204,9 +204,12 @@ day three years earlier is deleted by
 `.github/workflows/prune-cards.yml`. That workflow runs Sunday at 16:17 UTC
 and from the Actions tab. It leaves the stubs in place and points them at
 the neutral card, then writes the branch back as a single commit with no
-parent and force-pushes `refs/heads/cards` only. `main` is not
-force-pushed. The deleted images are no longer in the branch history;
-GitHub drops the unreachable blobs on its own schedule. The job summary
+parent and force-pushes `refs/heads/cards` only. That commit is built in a
+temporary repository. The push uses the workflow token already stored on
+the job checkout (`http.extraheader` from `actions/checkout`); the script
+copies that header onto the temporary repository and does not print it.
+`main` is not force-pushed. The deleted images are no longer in the branch
+history; GitHub drops the unreachable blobs on its own schedule. The job summary
 records the size and the file counts. The run fails if the cards branch or
 the assembled Pages artifact is over 900 MB. Deploy checks the same cap
 before it uploads the artifact.
